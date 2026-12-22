@@ -27,7 +27,7 @@ export async function mountHostedJourney(app,{Barber,Assignment,protect,handlers
  // A generic engineering number must never pass a real SIM eligibility check.
  if(app.locals.guidedLineTransport)app.locals.journeyCarrierEligibility={check:app.locals.guidedLineTransport.checkCarrier};
  app.locals.guidedLineRequired=true;
- await mountGuidedLineCheck(app,{Barber,Assignment,protect,transport:app.locals.guidedLineTransport});
+ const guidedWorker=await mountGuidedLineCheck(app,{Barber,Assignment,protect,transport:app.locals.guidedLineTransport});
  app.use('/api/phone',protect,lineVerificationRoutes({Barber,Assignment}));
  const rules=personalCallRules(Barber.db.db);
  app.route('/api/phone/personal-calls').get(protect,rules).put(protect,rules);
@@ -43,4 +43,5 @@ export async function mountHostedJourney(app,{Barber,Assignment,protect,handlers
  app.use('/api/voice',protect,express.json({limit:'16kb'}),registrationRoutes(()=>Barber.db.db,credential));
  app.get('/api/onboarding/completion',protect,handlers.completion);
  mountExitRecoveryPage(app,{accountAccess:true,pathPrefix});
+ return guidedWorker;
 }

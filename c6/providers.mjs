@@ -33,13 +33,13 @@ export async function prepareProviders(app, config, {connection, Barber, Assignm
   app.locals.productionVoiceSid=await verifiedProductionVoiceSid(voice.production,voice.keys,client);
   if (!app.locals.productionVoiceSid) throw Error('PRODUCTION_VOICE_CREDENTIAL_UNVERIFIED');
   const returnUrl=origin+'/calendar/return';
-  let stopRelease;
+  let stopRelease, guidedWorker;
   return {
     mountVoice:commercial=>forwarding.mountBooking(commercial),
     async mount(commercial,handlers) {
       app.use('/api/number',protect,journeyNumberRoutes({Barber,Assignment,Subscription,
         optionsForOwner:id=>forwarding.inventory.options(id)}));
-      await mountHostedJourney(app,{Barber,Assignment,protect,handlers,commercial,express,calendarOptions:{
+      guidedWorker=await mountHostedJourney(app,{Barber,Assignment,protect,handlers,commercial,express,calendarOptions:{
         provider:createGoogleTransport({enabled:true,http:fetch,clientId:calendar.clientId,clientSecret:calendar.clientSecret,
           allowedCalendarIds:calendar.allowedCalendarIds,redirectUri:origin+'/api/calendar/google/callback'}),
         vault:new TokenVault({keys:{c6:Buffer.from(identity.vaultKey,'base64')},activeKeyId:'c6'}),
@@ -56,6 +56,6 @@ export async function prepareProviders(app, config, {connection, Barber, Assignm
           accountSid:voice.keys.accountSid,incoming:voice.inventory.incoming,protectedNumbers});
       }
     },
-    close:async()=>{await stopRelease?.();await identityRuntime.stop();}
+    close:()=>Promise.all([guidedWorker?.close(),stopRelease?.(),identityRuntime.stop()])
   };
 }

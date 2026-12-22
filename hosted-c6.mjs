@@ -18,20 +18,28 @@ export function mountHostedC6(app) {
   delete env.C6_PREVIEW_KEY;
   let port;
   let backoff = 1000;
+  let child, restart, stopping = false, closed, acknowledged;
   function start() {
-    const child = fork(new URL('./c6/main.mjs', import.meta.url), [], { env, execArgv: [] });
+    if (stopping) return;
+    acknowledged = false;
+    child = fork(new URL('./c6/main.mjs', import.meta.url), [], { env, execArgv: [] });
+    closed = new Promise(resolve => child.once('close', (code, signal) => resolve({code, signal})));
     child.on('message', message => {
+      if (stopping && message.type === 'C6_DRAINED') acknowledged = true;
       if (Number.isInteger(message.port)) { port = message.port; backoff = 1000; }
     });
     child.on('error', () => { port = undefined; });
     child.once('close', () => {
       port = undefined;
-      setTimeout(start, backoff).unref();
+      child = undefined;
+      if (stopping) return;
+      restart = setTimeout(start, backoff).unref();
       backoff = Math.min(backoff * 2, 60000);
     });
   }
   start();
   app.use('/c6', (req, res) => {
+    if (stopping) return res.status(503).json({code:'C6_DRAINING'});
     if (stage) {
       const supplied = Buffer.from(req.get('x-glo-preview-key') ?? '');
       if (supplied.length !== access.length || !timingSafeEqual(supplied, access)) return res.sendStatus(404);
@@ -54,4 +62,14 @@ export function mountHostedC6(app) {
     res.on('close', () => { if (!res.writableFinished) upstream.destroy(); });
     req.pipe(upstream);
   });
+  return {
+    async drain() {
+      stopping = true;
+      clearTimeout(restart);
+      if (!child?.connected) throw Error('C6_DRAIN_UNCONFIRMED');
+      await new Promise((resolve,reject) => child.send({type:'C6_DRAIN'}, err => err ? reject(err) : resolve()));
+      const {code,signal} = await closed;
+      if (!acknowledged || code !== 0 || signal) throw Error('C6_DRAIN_UNCONFIRMED');
+    }
+  };
 }

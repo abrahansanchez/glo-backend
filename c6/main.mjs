@@ -121,7 +121,19 @@ async function start() {
    await mountSyntheticCalls(app,connection);
  }
  const server=app.listen(0,'127.0.0.1',()=>process.send?.({port:server.address().port}));
- async function stop(){await new Promise(resolve=>server.close(resolve));await commercial.stopWorkers();await providers?.close();await mongoose.disconnect();process.exit(0);}
- process.once('disconnect',stop);process.once('SIGTERM',stop);
+ let stopping=false;
+ async function stop(){
+   if(stopping)return;
+   stopping=true;
+   try {
+     await Promise.all([new Promise((resolve,reject)=>server.close(err=>err?reject(err):resolve())),
+       commercial.stopWorkers(),providers?.close()]);
+     await mongoose.disconnect();
+     if(process.connected)await new Promise((resolve,reject)=>process.send({type:'C6_DRAINED'},err=>err?reject(err):resolve()));
+     process.exit(0);
+   } catch {process.exit(1);}
+ }
+ process.on('message',message=>{if(message?.type==='C6_DRAIN')void stop();});
+ process.once('disconnect',stop);process.on('SIGTERM',stop);
 }
 start().catch(error=>{console.error('C6_START_FAILED',error.code||error.name);process.exit(1);});

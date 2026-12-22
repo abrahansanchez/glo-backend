@@ -1,4 +1,5 @@
 import {recordSweep} from '../hostedHealth.js';
+import {periodicWorker} from '../periodicWorker.js';
 import {createHash,randomInt} from 'node:crypto';
 import {lineBinding} from './JourneyLineVerification.js';
 import {mountRestorationCheck} from './RestorationCheck.js';
@@ -71,21 +72,17 @@ export async function mountGuidedLineCheck(app,{Barber,Assignment,protect,transp
  app.route(path).get(protect,handle).post(protect,handle);
  if(transport?.dialRestoration)mountRestorationCheck(app,{Barber,Assignment,protect,transport,now});
  if(transport?.guidedProviderSid){
-  let busy=false;
   const tick=async()=>{
-   if(busy)return;
-   busy=true;
    try{
     const pending=rows.find({guided:true,direction:'activation',providerSid:transport.guidedProviderSids?{$in:await transport.guidedProviderSids()}:transport.guidedProviderSid,state:'PENDING',guidedActive:true,
      $or:[{callId:{$type:'string'}},{expiresAt:{$lte:now()}}]});
     for await(const probe of pending)await settle(probe);
     recordSweep('guided',true);
    }catch{recordSweep('guided',false);console.error('GUIDED_ACTIVATION_RECONCILIATION_RETRY');}
-   finally{busy=false;}
   };
-  transport.reconcilePending=tick;
-  const timer=setInterval(tick,reconcileIntervalMs);timer.unref();
-  void tick();
-  return {tick,close:()=>clearInterval(timer)};
+  const worker=periodicWorker(tick,reconcileIntervalMs);
+  transport.reconcilePending=worker.tick;
+  void worker.tick();
+  return worker;
  }
 }
