@@ -58,15 +58,26 @@ for(const disposition of ['busy','no-answer'])test('C6 dedicated forwarding sign
  const {mountForwardingInventory}=await import('../../c6/scripts/lib/c6ForwardingInventory.mjs');
  const publicNumber='+12025550191',incoming=origin+'/api/voice/line-check/incoming';
  const owned=()=>({fetch:async()=>({phoneNumber:did,accountSid:keys.accountSid,voiceUrl:incoming,voiceMethod:'POST',capabilities:{voice:true}})});
- owned.list=async()=>[{accountSid:keys.accountSid,capabilities:{voice:true}}];
+ const verificationFrom=JSON.parse(process.env.C6_PROTECTED_LINES_JSON).borrowedLine;
+ const outbound=[];
+ owned.list=async({phoneNumber})=>phoneNumber===verificationFrom?[{phoneNumber:verificationFrom,accountSid:keys.accountSid,capabilities:{voice:true}}]:[];
+ const calls=parent=>({fetch:async()=>({sid:parent,accountSid:keys.accountSid,to:did,direction:'inbound',status:priorStatus,duration:'0'})});
+ calls.create=async request=>{outbound.push(request);return {sid:'CA'+'9'.repeat(32)};};
  await db.collection('journeynumberchoices').insertOne({_id:id,forwardingInventoryKey:did,selected:{strategy:'forward_existing',number:did,publicNumber}});
  await db.collection('billingcommercialaccounts').updateOne({businessId:id},{$set:{'journeyLine.publicNumber':publicNumber}});
  await db.collection('journeycalendardecisions').insertOne({_id:id,decision:'SKIPPED'});
  const forwarding=await mountForwardingInventory(app,{express,Barber,Assignment,keys:{...keys,apsEnvironment:'development'},
-  origin,config:{destination:did,providerSid:sid,caller:'+12025550192',incoming},retell:{apiKey:'fixture',signingKey:token},
-  pin:{origin,state:'VERIFIED',agentId:'agent_demo',agentVersion:1},client:{incomingPhoneNumbers:owned,calls:parent=>({fetch:async()=>({
-   sid:parent,accountSid:keys.accountSid,to:did,direction:'inbound',status:priorStatus,duration:'0'})})},
+  origin,config:{destination:did,providerSid:sid,caller:verificationFrom,verificationCallerAuthorized:true,incoming},retell:{apiKey:'fixture',signingKey:token},
+  pin:{origin,state:'VERIFIED',agentId:'agent_demo',agentVersion:1},client:{incomingPhoneNumbers:owned,calls},
   http:async(url,init)=>{const result=await provider.registerPhoneCall(JSON.parse(init.body));return Response.json({...result,call_type:'phone_call'});}});
+ assert.equal(await forwarding.transport.verificationCallerAvailable(),true);
+ const probe={ownerId:id,providerSid:sid,publicNumber,bridgeNumber:did,_id:'test-check'};
+ await forwarding.transport.dial(probe);
+ await forwarding.transport.dialRestoration(probe);
+ assert.equal(outbound.length,2);
+ for(const req of outbound){assert.equal(req.from,verificationFrom);assert.equal(req.to,publicNumber);assert.ok(req.twiml);}
+ assert.match(outbound[0].twiml,/line-check\/heard/);
+ assert.match(outbound[1].twiml,/confirm in Glo/);
  await forwarding.mountBooking({service,usage});
  const facts=lineBinding(b,line,'activation'),probes=db.collection('journeylineprobes');
  const scope={ownerId:id,guided:true,revision:facts.revision,providerSid:sid,publicNumber,bridgeNumber:did};

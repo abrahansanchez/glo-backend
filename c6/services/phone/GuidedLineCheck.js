@@ -1,3 +1,4 @@
+import {recordSweep} from '../hostedHealth.js';
 import {createHash,randomInt} from 'node:crypto';
 import {lineBinding} from './JourneyLineVerification.js';
 import {mountRestorationCheck} from './RestorationCheck.js';
@@ -78,7 +79,8 @@ export async function mountGuidedLineCheck(app,{Barber,Assignment,protect,transp
     const pending=rows.find({guided:true,direction:'activation',providerSid:transport.guidedProviderSids?{$in:await transport.guidedProviderSids()}:transport.guidedProviderSid,state:'PENDING',guidedActive:true,
      $or:[{callId:{$type:'string'}},{expiresAt:{$lte:now()}}]});
     for await(const probe of pending)await settle(probe);
-   }catch{console.error('GUIDED_ACTIVATION_RECONCILIATION_RETRY');}
+    recordSweep('guided',true);
+   }catch{recordSweep('guided',false);console.error('GUIDED_ACTIVATION_RECONCILIATION_RETRY');}
    finally{busy=false;}
   };
   transport.reconcilePending=tick;

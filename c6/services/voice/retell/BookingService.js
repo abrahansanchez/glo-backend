@@ -105,6 +105,11 @@ export class RetellBookingService {
     } finally { await this.unlock(row._id, token); }
   }
   async settle(proposal, settled) {
+    // Provider-issued identifiers only; appointment facts and customer identifiers stay out of logs.
+    if (/^CA[0-9a-f]{32}$/i.test(proposal.parentCallSid) && /^call_[a-zA-Z0-9_-]{1,120}$/.test(proposal.callId)) {
+      console.info(JSON.stringify({event:'booking_settlement',twilioCallSid:proposal.parentCallSid,
+        retellCallId:proposal.callId,outcome:settled.success?'BOOKED':'UNCONFIRMED'}));
+    }
     if (settled.success && settled.appointmentId) {
       await this.ProposalModel.updateOne({ _id: proposal._id, status: { $in: ['COMMITTING','UNKNOWN','BOOKED'] } },
         { $set: { status: 'BOOKED', appointmentId: settled.appointmentId } });

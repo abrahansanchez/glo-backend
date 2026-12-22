@@ -1,3 +1,4 @@
+import {hostedHealth} from './services/hostedHealth.js';
 import express from 'express';
 import mongoose from 'mongoose';
 import Stripe from 'stripe';
@@ -111,13 +112,8 @@ async function start() {
  await mountOwnerDeviceRegistration(app,{Barber,protect});
  app.get('/api',(_req,res)=>res.json({revision}));
  app.get('/health/ready',async(_req,res)=>{
-   try {
-     await db.command({ping:1},{timeoutMS:1500});
-     const worker=commercial.workerState;
-     const recent=worker.lastSuccessAt && Date.now()-worker.lastSuccessAt.getTime()<120000;
-     const ready=!worker.enabled || Boolean(recent && !worker.lastError);
-     res.status(ready?200:503).json({revision,ready,billingWorker:worker.enabled?'enabled':'disabled',workerError:worker.lastError});
-   } catch {res.status(503).json({revision,ready:false});}
+   const health=await hostedHealth({db,production:database==='glo_device_journey_c6',revision,billing:commercial.workerState});
+   res.set('Cache-Control','no-store').status(health.ready?200:503).json(health);
  });
  if(process.env.C6_PREVIEW_DRIVER_ENABLED==='true'){
    if(database!=='glo_render_c6_stage' || profile)throw Error('PREVIEW_DATABASE_REQUIRED');

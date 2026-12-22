@@ -1,3 +1,4 @@
+import {recordSweep} from '../../services/hostedHealth.js';
 import {protectedLines} from '../../services/phone/protectedLines.js';
 ﻿import {ObjectId} from 'mongodb';
 import {reconcileJourneyRelease} from '../../services/phone/JourneyNumberRelease.js';
@@ -75,13 +76,15 @@ export function forwardingCloseout({db,mongo,client,accountSid,incoming,protecte
   await client.incomingPhoneNumbers(current.providerSid).remove();
  }};
  async function tick(){
+  let healthy=true;
   for await(const job of collection(jobs).find({strategy:'forward_existing',phoneNumber:{$nin:protectedNumbers},
    $or:[{publicClaimClosedAt:{$exists:false}},{status:{$in:['SCHEDULED','RELEASE_PENDING']},releaseAt:{$lte:now()}}]})){
    try{
     if(!job.publicClaimClosedAt)await closeClaim(job._id);
     if(job.releaseAt<=now()&&job.status!=='RELEASED')await reconcileJourneyRelease(db,job._id,provider,now());
-   }catch{console.error('C6_FORWARDING_CLOSEOUT_RETRY');}
+   }catch{healthy=false;console.error('C6_FORWARDING_CLOSEOUT_RETRY');}
   }
+  recordSweep('release',healthy);
  }
  return {tick,inspect,closeClaim};
 }
@@ -89,7 +92,7 @@ export function startForwardingCloseout(config){
  if(config.db.databaseName!=='glo_device_journey_c6')throw Error('INVALID_RELEASE_SCOPE');
  const worker=forwardingCloseout(config);let inflight;
  function run(){
-   if(!inflight)inflight=worker.tick().catch(()=>console.error('C6_CLOSEOUT_SWEEP_RETRY')).finally(()=>{inflight=null;});
+   if(!inflight)inflight=worker.tick().catch(()=>{recordSweep('release',false);console.error('C6_CLOSEOUT_SWEEP_RETRY');}).finally(()=>{inflight=null;});
    return inflight;
  }
  void run();const timer=setInterval(run,30000);timer.unref();
