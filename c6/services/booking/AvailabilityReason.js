@@ -1,0 +1,9 @@
+const iso=v=>Number.isFinite(+new Date(v))?new Date(v).toISOString():null;
+export function conflictDecision({startAt,endAt,bufferMinutes=0,conflict}){
+ const start=+new Date(startAt),end=+new Date(endAt),otherStart=+new Date(conflict?.startAt),otherEnd=+new Date(conflict?.endAt),known=Number.isFinite(otherStart)&&Number.isFinite(otherEnd);
+ return {code:known&&bufferMinutes>0&&!(start<otherEnd&&end>otherStart)?'BUFFER_CONFLICT':'APPOINTMENT_CONFLICT',...(known?{conflictInterval:{startAt:iso(conflict.startAt),endAt:iso(conflict.endAt)}}:{})};
+}
+export function availabilityReason({business,startAt,endAt,now=new Date(),calendarScoped=false,decision={code:'SCHEDULE_CHANGED'}}){
+ const code=decision.code,buffer=Math.max(0,Number(business?.availability?.bufferMinutes)||0),start=iso(startAt),end=iso(endAt);
+ return {code,occupancyPolicy:!calendarScoped?'ALL_BUSINESS_APPOINTMENTS_BLOCK_OWNER':'SELECTED_PRACTITIONER_PLUS_LEGACY_OWNER',timeZone:business?.availability?.timezone||'America/New_York',operationalNow:iso(now),requestedInterval:{startAt:start,endAt:end},serviceDurationMinutes:start&&end?(+new Date(end)-+new Date(start))/60000:null,bufferMinutes:buffer,minimumLeadTimeMinutes:0,leadTimePolicy:'FUTURE_INSTANT_ONLY',...(decision.conflictInterval?{conflictInterval:{startAt:iso(decision.conflictInterval.startAt),endAt:iso(decision.conflictInterval.endAt)}}:{}),...(decision.workingHours?{workingHours:{open:decision.workingHours.open||null,close:decision.workingHours.close||null}}:{}),...(decision.hoursScope?{hoursScope:decision.hoursScope}:{}),nextAction:['APPOINTMENT_CONFLICT','BUFFER_CONFLICT'].includes(code)?'CHOOSE_NON_CONFLICTING_SLOT':code==='PAST_SLOT'?'CHOOSE_FUTURE_TIME':['CLOSED_DAY','OUTSIDE_WORKING_HOURS','BUSINESS_BLACKOUT'].includes(code)?'CHOOSE_OPEN_BUSINESS_TIME':'REFRESH_AND_REVIEW',automaticRetry:false};
+}

@@ -1,0 +1,57 @@
+import { fork } from 'node:child_process';
+import http from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
+
+// Keep the two Mongoose default connections and signing environments separate.
+export function mountHostedC6(app) {
+  const env = { NODE_ENV: 'production' };
+  for (const [key, value] of Object.entries(process.env)) {
+    if (key.startsWith('C6_')) env[key] = value;
+  }
+  const stage = new URL(env.C6_MONGO_URI).pathname === '/glo_render_c6_stage';
+  if (stage && env.C6_PREVIEW_DRIVER_ENABLED === 'true') {
+    if (!/^[a-f0-9]{40}$/.test(process.env.RENDER_GIT_COMMIT ?? '')) throw Error('PREVIEW_COMMIT_REQUIRED');
+    env.C6_BUILD_COMMIT = process.env.RENDER_GIT_COMMIT;
+  }
+  const access = Buffer.from(env.C6_PREVIEW_KEY ?? '');
+  if (stage && access.length < 32) throw Error('PREVIEW_ACCESS_REQUIRED');
+  delete env.C6_PREVIEW_KEY;
+  let port;
+  let backoff = 1000;
+  function start() {
+    const child = fork(new URL('./c6/main.mjs', import.meta.url), [], { env, execArgv: [] });
+    child.on('message', message => {
+      if (Number.isInteger(message.port)) { port = message.port; backoff = 1000; }
+    });
+    child.on('error', () => { port = undefined; });
+    child.once('close', () => {
+      port = undefined;
+      setTimeout(start, backoff).unref();
+      backoff = Math.min(backoff * 2, 60000);
+    });
+  }
+  start();
+  app.use('/c6', (req, res) => {
+    if (stage) {
+      const supplied = Buffer.from(req.get('x-glo-preview-key') ?? '');
+      if (supplied.length !== access.length || !timingSafeEqual(supplied, access)) return res.sendStatus(404);
+      delete req.headers['x-glo-preview-key'];
+    }
+    if (!port) return res.status(503).json({ code: 'C6_UNAVAILABLE' });
+    // Fixed loopback destination. Preserve the raw body for signed webhooks.
+    const upstream = http.request({
+      hostname: '127.0.0.1', port, method: req.method, path: req.url, headers: req.headers
+    }, reply => {
+      res.writeHead(reply.statusCode, reply.headers);
+      reply.on('error', () => res.destroy());
+      reply.pipe(res);
+    });
+    upstream.setTimeout(30000, () => upstream.destroy());
+    upstream.on('error', () => {
+      if (!res.headersSent) res.status(503).json({ code: 'C6_UNAVAILABLE' });
+      else res.destroy();
+    });
+    res.on('close', () => { if (!res.writableFinished) upstream.destroy(); });
+    req.pipe(upstream);
+  });
+}

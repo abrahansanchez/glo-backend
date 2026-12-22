@@ -1,0 +1,188 @@
+import './c6LinePolicyFixture.js';
+import {guidedForwardingView,lineBinding} from '../../c6/services/phone/JourneyLineVerification.js';
+import {forwardingFacts} from '../../c6/services/phone/ForwardingConfirmation.js';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHmac} from 'node:crypto';
+import express from 'express';
+import twilio from 'twilio';
+import {startHarness,mongoAvailable} from './retellActionsHarness.js';
+import {createRetellRegistrationTransport} from '../../c6/services/voice/retell/RegistrationTransport.js';
+import {applyPremiumReceptionist} from '../../c6/services/premiumIndividualOnboardingService.js';
+import RealBarber from '../../c6/models/Barber.js';
+import RealAssignment from '../../c6/models/PhoneNumberAssignment.js';
+import {CommercialUsage} from '../../c6/services/billing/CommercialUsage.js';
+import {CommercialRepository,provisionCommercial} from '../../c6/services/billing/CommercialRepository.js';
+import {AnsweringControl} from '../../c6/services/phone/AnsweringControl.js';
+import {admissionModel} from '../../c6/models/BookingPhaseAdmission.js';
+import {JOURNEY_OFFER_VERSION} from '../../c6/services/billing/CommercialPolicy.js';
+for(const disposition of ['busy','no-answer'])test('C6 dedicated forwarding signed '+disposition+' after Calendar Skip, affirmative booking and replay',{skip:!mongoAvailable,timeout:90000},async t=>{
+ const prevPush=process.env.GLO_OWNER_APPOINTMENT_PUSH_ENABLED;process.env.GLO_OWNER_APPOINTMENT_PUSH_ENABLED='true';
+ t.after(()=>{if(prevPush===undefined)delete process.env.GLO_OWNER_APPOINTMENT_PUSH_ENABLED;else process.env.GLO_OWNER_APPOINTMENT_PUSH_ENABLED=prevPush;});
+ const h=await startHarness();t.after(()=>h.close());
+ const conn=h.connection.useDb('glo_device_journey_c6'),db=conn.db;
+ const Barber=conn.model('Barber',RealBarber.schema),Assignment=conn.model('PhoneNumberAssignment',RealAssignment.schema);
+ const spanish=disposition==='no-answer',language=spanish?'es':'en';
+ const firstWords=spanish?'La tijera violeta saluda al cometa.':'The cobalt comb greets the moon.';
+ const id=(spanish?'b':'a').repeat(24),did='+12025550168',caller='+12025550188',sid='PN'+'2'.repeat(32),origin='https://synthetic.invalid/c6',token='fixture';
+ const keys={accountSid:'AC'+'1'.repeat(32),caller,token,pushCredentialSid:'CRdevelopment'};
+ const b=await Barber.create({_id:id,name:'Engineering',email:'c6@example.invalid',password:'fixture',numberStrategy:'forward_existing',phoneNumberStrategy:'forward_existing',
+  forwardFromNumber:'+12025550191',forwardToNumber:did,inboundRoutingNumber:did,inboundRoutingSid:sid,productType:'individual',services:[{name:'Trim',price:12,durationMinutes:30}],
+  availability:{timezone:'UTC',bufferMinutes:0,businessHours:Object.fromEntries(['sun','mon','tue','wed','thu','fri','sat'].map(d=>[d,{open:'08:00',close:'18:00',isClosed:false}]))}});
+ const saveGreeting=async(greeting,greetingMode)=>{
+  const owner=await Barber.findById(id);
+  assert.equal(applyPremiumReceptionist(owner,{greeting,greetingMode,preferredLanguage:language}).ok,true);
+  await owner.save();
+ };
+ await saveGreeting(firstWords,'custom');
+ const other=await Barber.create({name:'Unrelated',email:'decoy@example.invalid',password:'fixture',productType:'individual',
+   preferredLanguage:'en',receptionist:{greetingMode:'custom',greeting:'This is another owner.'}});
+ const line=await Assignment.create({barberId:id,role:'inbound_routing',status:'assigned',providerSid:sid,phoneNumber:did,numberKey:did,assignedAt:new Date()});
+ await provisionCommercial(db);await admissionModel(conn).create({_id:id,revision:1,enabled:true,capabilities:['BOOKING','CALENDAR'],expiresAt:new Date(Date.now()+86400000)});
+ const account={businessId:id,status:'TRIALING',terms:{version:JOURNEY_OFFER_VERSION},serviceEndsAt:new Date(Date.now()+86400000),includedRemaining:3000,reserved:0,debt:0,
+  journeyLine:{assignmentId:line._id,phoneNumber:did,providerSid:sid}};
+ account.trialEndsAt=account.serviceEndsAt;
+ await db.collection('billingcommercialaccounts').insertOne(account);
+ let elapsed=0;const now=()=>new Date(Date.now()+elapsed),repository=new CommercialRepository({db,client:conn.client}),service={repository,now,maxCallSeconds:120,usable:()=>true,
+  phoneState:async owner=>({businessComplete:true,assignedAuthorized:true,strategy:'forward_existing',forwardingSetupReady:forwardingFacts(await guidedForwardingView(db,owner,line),line).setupRequirementSatisfied})};
+ service.answering=new AnsweringControl({commercial:service,Barber,environment:async()=>({allowed:false})});
+ const usage=new CommercialUsage({repository,usable:service.usable,now,maxCallSeconds:120}),app=express();
+ app.use((q,r,n)=>{if(q.get('x-test-drop'))r.end=()=>r.destroy();n();});
+ const requests=[];
+ let dispatches=0;
+ const provider=createRetellRegistrationTransport({enabled:true,allowGreetingOverride:true,apiKey:'fixture',http:async(url,init)=>{
+  assert.equal(url,'https://api.retellai.com/v2/register-phone-call');assert.equal(init.method,'POST');
+  requests.push(JSON.parse(init.body));dispatches++;
+  return Response.json({call_type:'phone_call',call_id:'call_test_'+dispatches,agent_id:'agent_demo',agent_version:1,call_status:'registered'},{status:201});
+ }});
+ const {mountForwardingInventory}=await import('../../c6/scripts/lib/c6ForwardingInventory.mjs');
+ const publicNumber='+12025550191',incoming=origin+'/api/voice/line-check/incoming';
+ const owned=()=>({fetch:async()=>({phoneNumber:did,accountSid:keys.accountSid,voiceUrl:incoming,voiceMethod:'POST',capabilities:{voice:true}})});
+ owned.list=async()=>[{accountSid:keys.accountSid,capabilities:{voice:true}}];
+ await db.collection('journeynumberchoices').insertOne({_id:id,forwardingInventoryKey:did,selected:{strategy:'forward_existing',number:did,publicNumber}});
+ await db.collection('billingcommercialaccounts').updateOne({businessId:id},{$set:{'journeyLine.publicNumber':publicNumber}});
+ await db.collection('journeycalendardecisions').insertOne({_id:id,decision:'SKIPPED'});
+ const forwarding=await mountForwardingInventory(app,{express,Barber,Assignment,keys:{...keys,apsEnvironment:'development'},
+  origin,config:{destination:did,providerSid:sid,caller:'+12025550192',incoming},retell:{apiKey:'fixture',signingKey:token},
+  pin:{origin,state:'VERIFIED',agentId:'agent_demo',agentVersion:1},client:{incomingPhoneNumbers:owned,calls:parent=>({fetch:async()=>({
+   sid:parent,accountSid:keys.accountSid,to:did,direction:'inbound',status:priorStatus,duration:'0'})})},
+  http:async(url,init)=>{const result=await provider.registerPhoneCall(JSON.parse(init.body));return Response.json({...result,call_type:'phone_call'});}});
+ await forwarding.mountBooking({service,usage});
+ const facts=lineBinding(b,line,'activation'),probes=db.collection('journeylineprobes');
+ const scope={ownerId:id,guided:true,revision:facts.revision,providerSid:sid,publicNumber,bridgeNumber:did};
+ const active={...scope,direction:'activation',state:'VERIFIED',evidenceMode:'CARRIER_OBSERVED',callId:'fixture-inbound',outboundSid:'fixture-outbound',verifiedAt:now(),createdAt:new Date(+now()-10000)};
+ const restore={...scope,direction:'restoration',createdAt:now(),state:'PENDING'};
+ const pending=(await probes.insertOne(restore)).insertedId;
+ const admission=()=>service.answering.readBusiness(id);
+ assert.ok((await admission()).resumeBlockedBy.includes('ROUTING_NOT_READY'));
+ await probes.insertOne(active);
+ assert.equal((await admission()).answeringEnabled,true);
+ await probes.updateOne({_id:pending},{$set:{state:'FAILED',reasonCode:'DIRECT_RING_INCONCLUSIVE'}});
+ assert.equal((await admission()).answeringEnabled,true);
+ const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));t.after(()=>new Promise(r=>server.close(r)));
+ const base='http://127.0.0.1:'+server.address().port;
+ const {mountOwnerDeviceRegistration}=await import('../../c6/services/messaging/ownerDeviceRegistration.js');
+ const {createProtect}=await import('../../c6/middleware/authMiddleware.js');
+ const {AccountIdentity}=await import('../../c6/services/security/AccountIdentity.js');
+ const {OwnerAppointmentPush}=await import('../../c6/services/messaging/OwnerAppointmentPush.js');
+ const secret='fixture-only-device-registration-secret',identity=new AccountIdentity({connection:conn,Barber,secret});
+ await mountOwnerDeviceRegistration(app,{Barber,protect:createProtect({BarberModel:Barber,secret:()=>secret})});
+ const expoPushToken='ExpoPushToken[fixture-device]';
+ const register=token=>fetch(base+'/api/push/register',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify({expoPushToken})});
+ const oldSession=identity.session(other);
+ assert.equal((await register('invalid')).status,401);
+ assert.equal((await register(oldSession)).status,200);
+ assert.equal((await register(identity.session(b))).status,200);
+ assert.ok(!(await Barber.findById(other._id)).expoPushToken);
+ const submitted=[];
+ const worker=new OwnerAppointmentPush({db,Barber,Appointment:conn.models.Appointment,provider:{enabled:true,send:async message=>{submitted.push(message);return {ticketId:'fixture-ticket'};}}});
+
+ const post=(path,fields)=>fetch(base+path,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded','x-twilio-signature':twilio.getExpectedTwilioSignature(token,origin+path,fields)},body:new URLSearchParams(fields)});
+ const retell=async(path,data)=>{
+  const body=JSON.stringify(data),at=String(Date.now()),sig=createHmac('sha256',token).update(body+at).digest('hex');
+  return fetch(base+'/api/voice/retell/'+path,{method:'POST',headers:{'content-type':'application/json','x-retell-signature':'v='+at+',d='+sig},body});
+ };
+ const ca=n=>'CA'+String(n).padStart(32,'0');
+ const inbound=n=>({AccountSid:keys.accountSid,CallSid:ca(n),Direction:'inbound',To:did,From:caller});
+ const result=(n,status)=>({...inbound(n),DialCallSid:ca(n+10),DialCallStatus:status,DialBridged:String(status==='completed')});
+ const route='/api/voice/line-check';
+ assert.match(await (await post(route+'/incoming',inbound(2))).text(),/<Client/);
+ assert.match(await (await post(route+'/result',result(2,disposition))).text(),/customer-fallback/);
+ let priorStatus='in-progress';
+ const budgets=db.collection('independentpilotcalladmissions'),prior=ca(901);
+ await budgets.insertOne({_id:prior,businessId:id,active:true,status:'BRIDGE_RESERVED',ownerEpoch:1,leaseUntil:new Date(Date.now()+300000)});
+ assert.match(await (await post(route+'/incoming',inbound(902))).text(),/<Client/);
+ await post(route+'/result',result(902,disposition));
+ assert.doesNotMatch(await (await post(route+'/customer-fallback',inbound(902))).text(),/sip:/);
+ assert.equal((await budgets.findOne({_id:prior})).active,true);
+ priorStatus='no-answer';
+ const fallback=await (await post(route+'/customer-fallback',inbound(2))).text();
+ assert.equal((await budgets.findOne({_id:prior})).endReason,'TWILIO_PARENT_ENDED_BEFORE_ANSWER');
+ assert.match(fallback,/sip:call_test_1/);assert.match(fallback,/timeLimit="300"/);
+ const screen=await post('/api/voice/pilot/screen',{AccountSid:keys.accountSid,ParentCallSid:ca(2),CallSid:ca(22),Direction:'outbound-dial',To:'sip:call_test_1@sip.retellai.com'});
+ assert.equal(screen.status,200);assert.doesNotMatch(await screen.text(),/Hangup/);
+ const call={call_id:'call_test_1',agent_id:'agent_demo',agent_version:1,call_status:'ongoing'};
+ assert.equal((await retell('events',{event:'call_started',call})).status,204);
+ const tool=async(path,name,args)=>(await retell('tools/'+path,{name,call,args})).json();
+ const ctx=await tool('context','read_business_context',{});
+ assert.ok(ctx.data?.services?.length,JSON.stringify(ctx));
+ const args={serviceIds:[ctx.data.services[0].id],date:new Date(Date.now()+86400000).toISOString().slice(0,10),time:'12:00',businessRevision:ctx.businessRevision,clientName:'Fixture',contactNumber:'+12025550123'};
+ const prepared=await tool('prepare-booking','prepare_booking',args);
+ assert.ok(prepared.proposalId,JSON.stringify(prepared));
+ const commit=confirmation=>tool('commit-booking','commit_booking',{proposalId:prepared.proposalId,confirmation});
+ await commit('NEGATIVE');assert.equal(await conn.models.Appointment.countDocuments(),0);
+ await worker.tick();assert.equal(submitted.length,0);
+ assert.equal(await db.collection('ownerpushoutbox').countDocuments(),0);
+ const booked=await commit('AFFIRMATIVE');assert.ok(booked.appointmentId,JSON.stringify(booked));
+ assert.equal((await commit('AFFIRMATIVE')).appointmentId,booked.appointmentId);
+ assert.equal(await conn.models.Appointment.countDocuments({barberId:b._id}),1);
+ await worker.tick();await worker.tick();
+ assert.equal(await db.collection('ownerpushoutbox').countDocuments(),1);
+ assert.equal(submitted.length,1);assert.equal(submitted[0].to,expoPushToken);
+ assert.deepEqual(submitted[0].data,{type:'APPOINTMENT_CREATED',barberId:id,appointmentId:booked.appointmentId});
+ const terminal=await post('/api/voice/pilot/complete',{AccountSid:keys.accountSid,CallSid:ca(2),DialCallStatus:'completed',DialCallSid:ca(22)});
+ assert.equal(terminal.status,200);
+ const end=Date.now(),event={event:'call_ended',call:{...call,call_status:'ended',data_storage_setting:'everything',transcript_object:[{role:'agent',content:'Welcome.'}],start_timestamp:end-300165,end_timestamp:end}};
+ for(let i=0;i<2;i++)assert.equal((await retell('events',event)).status,204);
+ await worker.tick();assert.equal(submitted.length,1);
+ const analyzed={event:'call_analyzed',call:{...event.call,call_analysis:{call_summary:'Fixture summary with private details.'}}};
+ const analysisOnly={...analyzed,call:{...analyzed.call}};delete analysisOnly.call.transcript_object;
+ const results=await Promise.all([retell('events',analysisOnly),retell('events',analysisOnly)]);
+ assert.deepEqual(results.map(x=>x.status),[204,204]);
+ await worker.tick();
+ const record=await conn.models.VoiceCallRecord.findOne({barberId:b._id,finalized:true}).lean();
+ assert.equal(record.retellAnalysis.status,'AVAILABLE');
+ assert.deepEqual(submitted.map(x=>x.data.type),['APPOINTMENT_CREATED','AI_CALL_SUMMARY']);
+ assert.equal(submitted[1].to,expoPushToken);
+ assert.deepEqual(submitted[1].data,{type:'AI_CALL_SUMMARY',barberId:id,transcriptId:String(record._id)});
+ assert.ok(!JSON.stringify(submitted[1]).includes('private details'));
+ assert.equal((await retell('events',analyzed)).status,204);
+ assert.equal((await retell('events',event)).status,204);
+ await worker.tick();assert.equal(submitted.length,2);
+ assert.equal(await db.collection('ownerpushoutbox').countDocuments({accountId:id,kind:'AI_CALL_SUMMARY',attempts:1,status:'SUBMITTED'}),1);
+ const balance=await db.collection('billingcommercialaccounts').findOne({businessId:id});
+ assert.equal(balance.debt,0);assert.equal(balance.reserved,0);assert.equal(balance.includedRemaining,2699.835);
+ assert.match(await (await post(route+'/incoming',inbound(3))).text(),/<Client/);
+ assert.match(await (await post(route+'/result',result(3,'no-answer'))).text(),/customer-fallback/);
+ assert.match(await (await post(route+'/customer-fallback',inbound(3))).text(),/sip:call_test_2/);
+ const screen2=await post('/api/voice/pilot/screen',{AccountSid:keys.accountSid,ParentCallSid:ca(3),CallSid:ca(23),Direction:'outbound-dial',To:'sip:call_test_2@sip.retellai.com'});
+ assert.equal(screen2.status,200);
+ const summaryOnly={...analyzed,call:{...analyzed.call,call_id:'call_test_2',call_analysis:{call_summary:'Caller left a message.',custom_analysis_data:{confirmed_barber_message:'Please call Pat about the comb.'}}}};
+ // This call never invoked a booking tool. Exercise the calls preference independently.
+ if(spanish)await db.collection('accountpreferences').updateOne({accountId:id},{$set:{'ownerPush.calls':false}},{upsert:true});
+ assert.equal((await retell('events',summaryOnly)).status,204);
+ assert.equal((await retell('events',summaryOnly)).status,204);
+ await worker.tick();
+ assert.equal(submitted.filter(x=>x.data.type==='APPOINTMENT_CREATED').length,1);
+ assert.equal(submitted.filter(x=>x.data.type==='AI_CALL_SUMMARY').length,spanish?1:2);
+ const messageRecord=await conn.models.VoiceCallRecord.findOne({barberId:b._id,callSid:ca(3)}).lean();
+ assert.match(messageRecord.retellAnalysis.summary,/Please call Pat/);
+ if(!spanish){assert.equal(submitted.at(-1).title,'Message for you');assert.ok(!JSON.stringify(submitted.at(-1)).includes('comb'));}
+ assert.equal(await conn.models.Appointment.countDocuments({barberId:b._id}),1);
+ await probes.insertOne({...restore,_id:'confirmed-off',createdAt:new Date(+now()+1),state:'VERIFIED',ownerConfirmed:true,evidenceMode:'CARRIER_OBSERVED',verifiedAt:now()});
+ assert.ok((await admission()).resumeBlockedBy.includes('ROUTING_NOT_READY'));
+ await identity.signOut(id);
+ assert.equal((await register(identity.session(b))).status,401);
+ assert.equal(await Barber.countDocuments({expoPushToken}),0);
+
+});
