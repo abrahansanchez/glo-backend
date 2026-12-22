@@ -10,13 +10,13 @@ import {createRetellRegistrationRepository} from '../../c6/services/voice/retell
 assert.equal(process.platform,'win32');
 let input='';
 for await (const chunk of process.stdin) input+=chunk;
-const {uri, invoice, confirmation, callId, appointmentId, owner, key, accountId}=JSON.parse(input);
+const {uri, invoice, confirmation, callId, appointmentId, owner, key, accountId,fixtureTime}=JSON.parse(input);
 assert.match(uri,/^mongodb:\/\/127\.0\.0\.1:\d+\/glo_render_c6_stage\?directConnection=true$/);
 const connection=await mongoose.createConnection(uri,{serverSelectionTimeoutMS:5000}).asPromise();
 let runtime;
 try {
   const {models}=await bindFixtureModels(connection);
-  const repository=createRetellRegistrationRepository({Model:models.Registration});
+  const repository=createRetellRegistrationRepository({Model:models.Registration,now:()=>new Date(fixtureTime)});
   const binding=await repository.findByProviderCallId(callId);
   assert.equal(String(binding.businessId),owner);
   const booking=new RetellBookingService({repository,ProposalModel:models.Proposal,
