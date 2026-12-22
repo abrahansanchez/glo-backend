@@ -4,6 +4,7 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
+    "postinstall": "npm ci --prefix c6 --omit=dev",
     "start": "node server.js",
     "dev": "nodemon server.js"
   },
