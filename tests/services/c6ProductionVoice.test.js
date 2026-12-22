@@ -60,19 +60,21 @@ test('same owner and installation use separate Voice grants, challenges, and reg
  assert.equal(pending42.data.nextAction.path,'/api/voice/production/42/token?deviceId=fixture-build42-device');
  const token42=await get(build42+'/token'+suffix);assert.equal(voiceGrant(token42).push_credential_sid,prod);
  assert.equal((await report(build42,token42.registrationChallenge)).data.state,'SDK_REGISTERED');
- const build43='/production/43',device43='fixture-build43-device',query43='?deviceId='+device43;
- const initial43=await get(build43+'/registration'+query43);
- assert.equal(initial43.data.nextAction.path,'/api/voice'+build43+'/token'+query43);
- const token43=await get(build43+'/token'+query43);
- const grant43=voiceGrant(token43);
- assert.equal(grant43.push_credential_sid,prod);
- assert.equal(grant43.incoming.allow,true);
- assert.equal(grant43.outgoing,undefined);
- const callback43=await fetch(base+build43+'/registration',{method:'POST',
-  headers:{authorization:'Bearer fixture-session','content-type':'application/json'},
-  body:JSON.stringify({deviceId:device43,challenge:token43.registrationChallenge,outcome:'REGISTERED'})});
- assert.equal(callback43.status,200);
- assert.equal((await get(build43+'/registration'+query43)).data.state,'SDK_REGISTERED');
+ for (const build of ['43','45']) {
+  const route='/production/'+build,device='fixture-build'+build+'-device',query='?deviceId='+device;
+  const initialRead=await get(route+'/registration'+query);
+  assert.equal(initialRead.data.nextAction.path,'/api/voice'+route+'/token'+query);
+  const issued=await get(route+'/token'+query);
+  const grant=voiceGrant(issued);
+  assert.equal(grant.push_credential_sid,prod);
+  assert.equal(grant.incoming.allow,true);
+  assert.equal(grant.outgoing,undefined);
+  const callback=await fetch(base+route+'/registration',{method:'POST',
+   headers:{authorization:'Bearer fixture-session','content-type':'application/json'},
+   body:JSON.stringify({deviceId:device,challenge:issued.registrationChallenge,outcome:'REGISTERED'})});
+  assert.equal(callback.status,200);
+  assert.equal((await get(route+'/registration'+query)).data.state,'SDK_REGISTERED');
+ }
  assert.equal((await get('/production/44/token'+suffix)).code,'VOICE_BUILD_NOT_APPROVED');
  for(const path of ['',release,next,build40,build41,build42])assert.equal((await get(path+'/registration'+suffix)).data.state,'SDK_REGISTERED');
 });
