@@ -54,7 +54,7 @@ export async function startHarness() {
 export async function fixture(harness, options = {}) {
   const n = options.sequence ?? ++counter, parent = `CA${n.toString(16).padStart(32,'0')}`, childSid = `CA${(n+10000).toString(16).padStart(32,'0')}`;
   const callId = `call_actions_${n}`, businessId = options.businessId || String(new mongoose.Types.ObjectId());
-  let time = Date.parse('2026-11-03T14:00:00Z');
+  let time = options.fixtureTime ?? Date.parse('2026-11-03T14:00:00Z');
   const now = () => new Date(time), models = harness.models;
   if (!await models.Barber.findById(businessId)) await models.Barber.create({ _id: businessId,
     services: [{ name:'Haircut',price:25,durationMinutes:30 },{ _id:'combo_item',name:'Haircut + Beard',price:40,durationMinutes:60 }],

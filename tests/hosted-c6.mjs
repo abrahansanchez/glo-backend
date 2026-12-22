@@ -7,6 +7,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import Stripe from 'stripe';
 import {RetellBookingService} from '../c6/services/voice/retell/BookingService.js';
+import {paidTrialFixture} from './preview/paidTrialFixture.mjs';
 const h=await startHarness();
 const db=h.connection.getClient().db('glo_render_c6_stage');
 const mongoPort=h.connection.getClient().options.hosts[0].port;
@@ -54,8 +55,8 @@ try{
  assert.equal(profile.status,200);
  assert.equal((await db.collection('barbers').findOne({_id:owner._id})).barberName,'Synthetic Shop');
  const t=Math.floor(Date.now()/1000),id=String(owner._id);
- await db.collection('billingcommercialaccounts').insertOne({_id:'stage-paid',businessId:id,stripeSubscriptionId:'sub_fixture',
-   stripeCustomerId:'cus_fixture',status:'ACTIVE',launchState:'STANDARD',paidCycles:0,terms:{includedSeconds:15000},includedRemaining:0});
+ await db.collection('billingcommercialaccounts').insertOne(paidTrialFixture({_id:'stage-paid',businessId:id,
+   stripeSubscriptionId:'sub_fixture',stripeCustomerId:'cus_fixture'}));
  const event={id:'evt_stage123',api_version:'2023-10-16',created:t,type:'invoice.paid',livemode:false,data:{object:{
    id:'in_stage123',subscription:'sub_fixture',customer:'cus_fixture',status:'paid',currency:'usd',amount_paid:9900,
    billing_reason:'subscription_cycle',livemode:false,lines:{data:[{type:'subscription',period:{start:t,end:t+2592000}}]}}}};

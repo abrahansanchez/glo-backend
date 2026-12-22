@@ -90,7 +90,8 @@ export function createOwnerOnboardingHandlers({Barber,Subscription,Assignment,en
  }
  return res.json(payload);}catch(e){
  const denied=e.code==='OWNER_ACCOUNT_REQUIRED';
- return res.status(denied?403:503).json({code:denied?e.code:'ONBOARDING_STATUS_UNAVAILABLE',
+ return res.status(denied?403:503).json({code:denied?e.code:'ONBOARDING_STATUS_UNAVAILABLE',...(!denied?{retryable:true}:{}),
+  ...(e.code==='PRODUCT_CHANGE_REVIEW_REQUIRED'?{reasonCode:e.code}:{}),
   ...(receipt&&!denied?{completion:receipt,nextAction:dashboardAction(receipt.ownerId)}:{})});}};
  const data=async b=>{
   const sub=await ownerSubscription(Subscription,b),assignment=await Assignment.findOne({barberId:b._id,role:'inbound_routing'}).lean(),effective=effectiveOwnerSubscription(b,sub,now());

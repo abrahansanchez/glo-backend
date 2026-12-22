@@ -2,6 +2,10 @@ import { fork } from 'node:child_process';
 import http from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 
+export function mountLegacyVoicePaths(app,forward) {
+  app.get('/api/voice/token',(req,res)=>forward(req,res,'/legacy/voice/token'));
+  app.post('/api/voice/outgoing',(req,res)=>forward(req,res,'/api/voice/outgoing'));
+}
 // Keep the two Mongoose default connections and signing environments separate.
 export function mountHostedC6(app) {
   const env = { NODE_ENV: 'production' };
@@ -38,7 +42,7 @@ export function mountHostedC6(app) {
     });
   }
   start();
-  app.use('/c6', (req, res) => {
+  function forward(req, res, path) {
     if (stopping) return res.status(503).json({code:'C6_DRAINING'});
     if (stage) {
       const supplied = Buffer.from(req.get('x-glo-preview-key') ?? '');
@@ -48,7 +52,7 @@ export function mountHostedC6(app) {
     if (!port) return res.status(503).json({ code: 'C6_UNAVAILABLE' });
     // Fixed loopback destination. Preserve the raw body for signed webhooks.
     const upstream = http.request({
-      hostname: '127.0.0.1', port, method: req.method, path: req.url, headers: req.headers
+      hostname: '127.0.0.1', port, method: req.method, path, headers: req.headers
     }, reply => {
       res.writeHead(reply.statusCode, reply.headers);
       reply.on('error', () => res.destroy());
@@ -61,7 +65,9 @@ export function mountHostedC6(app) {
     });
     res.on('close', () => { if (!res.writableFinished) upstream.destroy(); });
     req.pipe(upstream);
-  });
+  }
+  mountLegacyVoicePaths(app,forward);
+  app.use('/c6',(req,res)=>/^\/(?:legacy\/|api\/voice\/outgoing\/?$)/i.test(req.path)?res.sendStatus(404):forward(req,res,req.url));
   return {
     async drain() {
       stopping = true;

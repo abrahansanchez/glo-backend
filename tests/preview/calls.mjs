@@ -2,6 +2,7 @@ import {randomBytes, randomInt} from 'node:crypto';
 import {ObjectId} from 'mongodb';
 import {bindFixtureModels, fixture} from '../services/retellActionsHarness.js';
 import {RetellBookingService} from '../../c6/services/voice/retell/BookingService.js';
+import {paidTrialFixture} from './paidTrialFixture.mjs';
 
 export async function mountSyntheticCalls(app, connection) {
   if(connection.name!=='glo_render_c6_stage') throw Error('PREVIEW_DATABASE_REQUIRED');
@@ -15,8 +16,7 @@ export async function mountSyntheticCalls(app, connection) {
     const key=randomBytes(16).toString('hex');
     const owner=new ObjectId();
     await db.collection('barbers').insertOne({_id:owner,email:key+'@example.invalid',productType:'individual'});
-    await accounts.insertOne({_id:key,businessId:String(owner),stripeCustomerId:'cus_'+key,stripeSubscriptionId:'sub_'+key,
-      status:'ACTIVE',launchState:'STANDARD',paidCycles:0,includedRemaining:0,terms:{includedSeconds:15000}});
+    await accounts.insertOne(paidTrialFixture({_id:key,businessId:String(owner),stripeCustomerId:'cus_'+key,stripeSubscriptionId:'sub_'+key}));
     await cases.insertOne({_id:key,status:'NEW'});
     res.status(201).json({key});
   });

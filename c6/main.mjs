@@ -128,6 +128,7 @@ async function start() {
    try {
      await Promise.all([new Promise((resolve,reject)=>server.close(err=>err?reject(err):resolve())),
        commercial.stopWorkers(),providers?.close()]);
+     await providers?.closeDirectory();
      await mongoose.disconnect();
      if(process.connected)await new Promise((resolve,reject)=>process.send({type:'C6_DRAINED'},err=>err?reject(err):resolve()));
      process.exit(0);
