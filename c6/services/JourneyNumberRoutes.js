@@ -52,6 +52,8 @@ export function journeyNumberRoutes({Barber,Assignment,Subscription,optionsForOw
  router.get('/options',run(async({id,choices})=>{
   const old=await choices.findOne({_id:id});
   if(old?.selected)return {selected:old.selected,options:[old.selected]};
+  // The isolated flow lists forwarding destinations only after the original line lookup.
+  if(Barber.db.name===signupDatabase)return {options:[]};
   if(old?.expiresAt>new Date())return {options:old.options};
   const provider=optionsForOwner(id).provider||createTwilioProvisioningProvider();
   const items=await provider.searchAvailableNumbers({limit:5});

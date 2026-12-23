@@ -61,7 +61,13 @@ try{
   for(const [part,body] of Object.entries({profile:{personalName:'Fresh Owner',businessName:'Fixture Shop'},services:{services:[{name:'Haircut',durationMinutes:30,price:25}]},
     schedule:{timezone:'America/New_York',businessHours:week,bufferMinutes:0,defaultServiceDurationMinutes:30},receptionist:{preferredLanguage:'en',greeting:'Welcome to the fixture.',greetingMode:'custom'}}))
     await req('/api/phone/setup/premium-individual/'+part,'PUT',body);
-  assert.equal((await status()).nextAction.type,'SELECT_NUMBER');
+  const initialNumberStep=await status();
+  assert.equal(initialNumberStep.nextAction.type,'SELECT_NUMBER');
+  if(isolated){
+    assert.equal(initialNumberStep.keepNumberAction.type,'KEEP_EXISTING_NUMBER');
+    for(let read=0;read<2;read++)assert.deepEqual(await req(initialNumberStep.nextAction.path),{options:[]});
+    assert.equal(await h.connection.getClient().db(database).collection('journeynumberchoices').countDocuments(),0);
+  }
   const keep='/api/number/options/keep';
   await req(keep+'/lookup','POST',{publicNumber,confirmed:true});
   let selection={};
@@ -71,6 +77,7 @@ try{
     selection={confirmedDestination:offered.numbers[0],confirmPurchase:true};
   }
   await req(keep,'POST',{...selection,publicNumber,carrier:'T_MOBILE_US',simRef:'fixture-sim',providerConfirmed:true});
+  if(isolated)assert.equal((await req(initialNumberStep.nextAction.path)).selected.number,selection.confirmedDestination);
   const action=(await status()).nextAction;
   assert.equal(action.type,'REVIEW_OFFER');await req(action.path);
   await req('/api/billing/offer/accept','POST',{offerVersion:'glo-usd-individual-20261210-v3',accepted:true});
