@@ -29,6 +29,8 @@ export function journeyNumberRoutes({Barber,Assignment,Subscription,optionsForOw
    return r.json({data:await fn({q,id,choices,service})});
   }
   catch(e){const code=e.journeyCode||(['OWNER_ACCOUNT_REQUIRED','CANARY_NOT_ADMITTED'].includes(e.code)?e.code:'JOURNEY_RECONCILIATION_REQUIRED');
+   if(q.method==='POST'&&q.path==='/options/keep'&&Barber.db.name===signupDatabase)
+    console.info(JSON.stringify({operation:'C6_KEEP_SELECTION',owner:id.slice(-6),http:e.status||409,code}));
    return r.status(e.status||409).json({code,...(['FORWARDING_MODE_UNSUPPORTED','FORWARDING_SUPPORT_UNVERIFIED'].includes(code)?{action:{label:'Get setup help'}}:{})});}
  };
  const fail=code=>{throw Object.assign(Error(code),{journeyCode:code});};

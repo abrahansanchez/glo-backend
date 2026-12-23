@@ -19,18 +19,21 @@ export function forwardingPurchase({db,client,accountSid,incoming,retained,calle
  async function option(id,input){
   const saved=await choices.findOne({_id:id});
   if(saved?.selected)return {optionId:saved.selected.optionId,number:saved.selected.number};
-  const available=await listChoices(id,input.publicNumber,db.databaseName===signupDatabase?12:1);
-  const number=db.databaseName===signupDatabase ? input.confirmedDestination : available[0];
+  const isolated=db.databaseName===signupDatabase;
+  if(isolated&&!localNumber(input.confirmedDestination))blocked('CONFIRM_DESTINATION_PURCHASE');
+  const available=await listChoices(id,input.publicNumber,1,isolated?input.confirmedDestination:undefined);
+  const number=isolated ? input.confirmedDestination : available[0];
   if(!number || !available.includes(number))blocked('FORWARDING_INVENTORY_UNAVAILABLE');
   return {optionId:'forward-'+randomUUID(),number};
  }
- async function listChoices(id,publicNumber,limit=12){
+ async function listChoices(id,publicNumber,limit=12,exactNumber){
   await sourceEligible(id,publicNumber);
-  const candidates=await client.availablePhoneNumbers('US').local.list({voiceEnabled:true,limit:12});
+  const candidates=await client.availablePhoneNumbers('US').local.list({voiceEnabled:true,limit:12,
+   ...(exactNumber?{contains:exactNumber.slice(2)}:{})});
   const available=[];
   for(const candidate of candidates){
    const n=candidate.phoneNumber;
-   if(localNumber(n)&&n!==publicNumber&&!protectedNumber(n)&&!await choices.findOne({forwardingInventoryKey:n})&&
+   if((!exactNumber||n===exactNumber)&&localNumber(n)&&n!==publicNumber&&!protectedNumber(n)&&!await choices.findOne({forwardingInventoryKey:n})&&
      !await db.collection('phonenumberassignments').findOne({$or:[{numberKey:n},{phoneNumber:n}]}))
     available.push(n);
    if(available.length===limit)break;

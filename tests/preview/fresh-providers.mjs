@@ -14,8 +14,12 @@ numbers.create = async data => {
   stock.set(offered, {...data, sid:'PN'+'4'.repeat(32), accountSid:keys.accountSid, capabilities:{voice:true}});
   return stock.get(offered);
 };
+let inventoryReads=0;
 const client = {
-  availablePhoneNumbers: () => ({local:{list:async () => [{phoneNumber:offered}]}}),
+  availablePhoneNumbers: () => ({local:{list:async ({contains}) => {
+    if(contains)return contains===offered.slice(2)?[{phoneNumber:offered}]:[];
+    return [{phoneNumber:inventoryReads++===0?offered:'+12025550188'}];
+  }}}),
   incomingPhoneNumbers:numbers,
   lookups:{v2:{phoneNumbers:phoneNumber => ({fetch:async () => ({valid:true,phoneNumber,countryCode:'US',lineTypeIntelligence:{type:'mobile',carrier_name:'T-Mobile'}})})}},
   chat:{v2:{credentials:sid => ({fetch:async () => ({sid,accountSid:keys.accountSid,type:'apn',sandbox:false})})}},

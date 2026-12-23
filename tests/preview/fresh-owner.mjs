@@ -75,9 +75,15 @@ try{
     await assert.rejects(req(keep,'POST',{publicNumber,carrier:'T_MOBILE_US',simRef:'fixture-sim',providerConfirmed:true}),/CONFIRM_DESTINATION_PURCHASE/);
     const offered=await req(keep+'/destinations','POST',{publicNumber});
     selection={confirmedDestination:offered.numbers[0],confirmPurchase:true};
+    await assert.rejects(req(keep,'POST',{...selection,confirmedDestination:'+12025550189',publicNumber,carrier:'T_MOBILE_US',simRef:'fixture-sim',providerConfirmed:true}),/FORWARDING_INVENTORY_UNAVAILABLE/);
   }
   await req(keep,'POST',{...selection,publicNumber,carrier:'T_MOBILE_US',simRef:'fixture-sim',providerConfirmed:true});
-  if(isolated)assert.equal((await req(initialNumberStep.nextAction.path)).selected.number,selection.confirmedDestination);
+  if(isolated){
+    const retry=await req(keep,'POST',{...selection,publicNumber,carrier:'T_MOBILE_US',simRef:'fixture-sim',providerConfirmed:true});
+    assert.equal(retry.number,selection.confirmedDestination);
+    assert.equal((await req(initialNumberStep.nextAction.path)).selected.number,selection.confirmedDestination);
+    assert.equal(await h.connection.getClient().db(database).collection('c6forwardingpurchases').countDocuments(),0);
+  }
   const action=(await status()).nextAction;
   assert.equal(action.type,'REVIEW_OFFER');await req(action.path);
   await req('/api/billing/offer/accept','POST',{offerVersion:'glo-usd-individual-20261210-v3',accepted:true});
