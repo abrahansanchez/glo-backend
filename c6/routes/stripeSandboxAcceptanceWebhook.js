@@ -15,7 +15,9 @@ export function stripeSandboxAcceptanceWebhook({secretKey,signingSecret,webhooks
   const pack=usage&&['payment_intent.succeeded','charge.refunded'].includes(event.type)&&event.data.object.metadata?.creditPack==='AI_100_MINUTES';
   if(!supported.has(event.type)&&!pack)return res.json({received:true,ignored:true});
   try{
-   if(!await fixtureAllows(event))return pack?res.json({received:true,ignored:true}):res.status(403).json({code:'STRIPE_TEST_FIXTURE_REQUIRED'});
+   const binding=await fixtureAllows(event);
+   if(binding==='OTHER_SANDBOX_OWNER')return res.json({received:true,ignored:true});
+   if(binding!==true)return pack?res.json({received:true,ignored:true}):res.status(403).json({code:'STRIPE_TEST_FIXTURE_REQUIRED'});
    if(pack){
     const applied=event.type==='charge.refunded'?await usage.reversalEvent(event):await usage.paidPack(event);
     return applied?res.json({received:true}):res.status(503).json({code:'STRIPE_TEST_BINDING_PENDING'});

@@ -83,6 +83,12 @@ try{
   const event={id:'evt_fixture',created:Math.floor(Date.now()/1000),type:'customer.subscription.created',api_version:'2023-10-16',livemode:false,data:{object:sub}};
   const sig=new Stripe('sk_test_fixture').webhooks.generateTestHeaderString({payload:JSON.stringify(event),secret:signSecret});
   await req('/api/stripe/test-webhook','POST',event,{'stripe-signature':sig});
+  if(isolated){
+    const foreign={...event,data:{object:{...sub,customer:'cus_other_fixture',metadata:{}}}};
+    const signature=new Stripe('sk_test_fixture').webhooks.generateTestHeaderString({payload:JSON.stringify(foreign),secret:signSecret});
+    assert.deepEqual(await req('/api/stripe/test-webhook','POST',foreign,{'stripe-signature':signature}),{received:true,ignored:true});
+    await assert.rejects(req('/api/stripe/test-webhook','POST',foreign,{'stripe-signature':sig}),/STRIPE_SIGNATURE_REJECTED/);
+  }
   assert.equal((await status()).nextAction.type,'CONNECT_CALENDAR');
   const life=await req('/api/billing/subscription/lifecycle');
   assert.equal(life.status,'TRIALING');

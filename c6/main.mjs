@@ -85,6 +85,12 @@ async function start() {
  app.use('/api/stripe/test-webhook',stripeSandboxAcceptanceWebhook({secretKey:key,signingSecret:required('C6_STRIPE_WEBHOOK_SECRET'),webhooks:stripe.webhooks,service:commercial.service,usage:commercial.usage,
   fixtureAllows:async event=>{const o=event.data.object;if(typeof o.customer!=='string')return false;
    const a=await db.collection('billingcommercialaccounts').findOne({stripeCustomerId:o.customer});
+   if(!a && database===signupDatabase){
+    // Subscription creation is possible only after this flow persists the Stripe customer.
+    // Keep an early event for a known local owner retryable while its binding settles.
+    const owner=o.metadata?.barberId??o.subscription_details?.metadata?.barberId;
+    if(!mongoose.isObjectIdOrHexString(owner)||!await Barber.exists({_id:owner}))return 'OTHER_SANDBOX_OWNER';
+   }
    if(event.type==='payment_intent.succeeded'||event.type==='charge.refunded'){
     if(!a||a.businessId!==o.metadata?.barberId||!/^([a-f0-9]{64})$/.test(o.metadata?.purchaseKey||''))return false;
     return Boolean(await db.collection('billingusageevents').findOne({_id:'packorder:'+o.metadata.purchaseKey,businessId:a.businessId,kind:'PACK_ORDER'}));
