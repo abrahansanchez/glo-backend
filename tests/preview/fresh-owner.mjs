@@ -110,7 +110,28 @@ try{
   const db=h.connection.getClient().db(database);
   assert.equal(await db.collection('phonenumberassignments').countDocuments({phoneNumber:'+12025550187',status:'assigned'}),1);
   assert.equal(await db.collection('c6forwardingpurchases').countDocuments({state:'ROUTED'}),1);
-  await req('/api/calendar/skip','POST',{});
+  if(isolated && process.argv.includes('--calendar')){
+    const business='/api/booking/v1/businesses/'+life.businessId;
+    const ctx=await req(business+'/context');
+    assert.equal(ctx.capabilities.googleEnabled,true,'Reload context disabled Google');
+    assert.equal(ctx.externalCalendarCapabilities.enabled,true);
+    const root='/api/calendar/businesses/'+life.businessId;
+    assert.deepEqual(await req(root+'/connections'),[]);
+    const oauth=await req(root+'/oauth','POST',{mode:'export',returnUrl:origin+'/calendar/return'});
+    const state=new URL(oauth.authorizationUrl).searchParams.get('state');
+    const done=await fetch(base+'/api/calendar/google/callback?code=fixture&state='+state,{redirect:'manual'});
+    assert.equal(done.status,303);
+    const conn=(await req(root+'/connections'))[0];
+    const path=root+'/connections/'+conn.id;
+    const calendars=await req(path+'/calendars');
+    assert.equal(calendars[0].id,'fixture');
+    await req(path+'/sources','PUT',{sources:[{calendarId:'fixture',visibility:'busy',required:true,exportEnabled:true,staffCalendarId:null}]});
+    const day=new Date(Date.now()+86400000).toISOString().slice(0,10);
+    const dateAfter=new Date(Date.now()+172800000).toISOString().slice(0,10);
+    const range=await req(business+'/calendars/range?from='+day+'&to='+dateAfter);
+    assert.ok(range.items.some(x=>x.source==='EXTERNAL_BUSY'&&x.busy&&x.startAt===day+'T15:00:00.000Z'));
+    console.log('PASS hosted Reload, OAuth callback, selected calendar and known busy interval (simulated Google)');
+  }else await req('/api/calendar/skip','POST',{});
   await req('/api/phone/personal-calls?deviceId='+deviceId,'PUT',{revision:0,decision:'SKIPPED',numbers:[]});
   if(!isolated)await assert.rejects(req('/api/voice/production/46/token?deviceId='+deviceId),/VOICE_BUILD_NOT_APPROVED/);
   for(const build of isolated?[43,45,46]:[43,45]){

@@ -4,8 +4,11 @@ import {mountCalendarSkip} from '../../services/journeyCalendarProgress.js';
 
 import {calendarModels} from '../../models/ExternalCalendar.js';
 import {CalendarService} from '../../services/calendar/CalendarService.js';
-
-
+import {CalendarSync} from '../../services/calendar/CalendarSync.js';
+import {CalendarFreshness} from '../../services/calendar/CalendarFreshness.js';
+import {CalendarExport} from '../../services/calendar/CalendarExport.js';
+import {registerCalendarFreshness} from '../../services/calendar/CalendarBoundary.js';
+import Appointment from '../../models/Appointment.js';
 import {createCalendarRouter} from '../../routes/calendarRoutes.js';
 import {registrationRoutes} from '../../services/phone/JourneyVoiceRegistration.js';
 import {personalCallRules} from '../../services/phone/PersonalCallRules.js';
@@ -20,7 +23,12 @@ export async function mountHostedJourney(app,{Barber,Assignment,protect,handlers
    if(account!==business)throw Error('FORBIDDEN');
    return {role:'owner',calendarIds:null};
  }});
- const calendarComponents={};
+ const sync=new CalendarSync({service,models});
+ const exporter=new CalendarExport({service,models,Appointment});
+ const freshness=new CalendarFreshness({service,sync});
+ const unregister=registerCalendarFreshness(Barber.db,freshness);
+ app.locals.googleCalendar={service,enabled:true,dispatchEnabled:true,freshness};
+ const calendarComponents={sync,exporter,freshness};
  const pathPrefix='/c6';
  mountCalendarSkip(app,{protect,Barber,commercial});
  app.use('/api/calendar',createCalendarRouter({service,...calendarComponents,authenticate:protect,billing:async id=>(await commercial.service.status(id)).commercialReady}));
@@ -43,5 +51,20 @@ export async function mountHostedJourney(app,{Barber,Assignment,protect,handlers
  app.use('/api/voice',protect,express.json({limit:'16kb'}),registrationRoutes(()=>Barber.db.db,credential));
  app.get('/api/onboarding/completion',protect,handlers.completion);
  mountExitRecoveryPage(app,{accountAccess:true,pathPrefix});
- return guidedWorker;
+ let stopping=false,active;
+ service.workerState={enabled:true};
+ const timer=setInterval(()=>{
+  if(stopping||active)return;
+  active=(async()=>{
+   await sync.reconcile(5,{stopped:()=>stopping});
+   if(!stopping)await exporter.tick(5);
+  })().catch(()=>console.error('C6_CALENDAR_RECONCILIATION_PENDING')).finally(()=>{active=null;});
+ },5000).unref();
+ return {async close(){
+  stopping=true;
+  clearInterval(timer);
+  service.workerState.enabled=false;
+  await Promise.all([active,guidedWorker?.close()]);
+  unregister();
+ }};
 }

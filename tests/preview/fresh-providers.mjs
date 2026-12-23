@@ -58,6 +58,14 @@ class Sandbox {
   }
 }
 globalThis.fetch=async (url, opts) => {
+  if(url==='https://oauth2.googleapis.com/token')return Response.json({access_token:'fixture',refresh_token:'fixture',token_type:'bearer',expires_in:3600,
+    scope:['calendar.calendarlist.readonly','calendar.events','calendar.events.freebusy'].map(s=>'https://www.googleapis.com/auth/'+s).join(' ')});
+  if(url==='https://openidconnect.googleapis.com/v1/userinfo')return Response.json({sub:'fixture',email:profile.calendar.principalEmail,email_verified:true});
+  if(url==='https://www.googleapis.com/calendar/v3/users/me/calendarList/fixture')return Response.json({id:'fixture',summary:'Engineering',accessRole:'writer',timeZone:'UTC'});
+  if(String(url).startsWith('https://www.googleapis.com/calendar/v3/calendars/fixture/events?')){
+    const day=new Date(Date.now()+86400000).toISOString().slice(0,10);
+    return Response.json({items:[{id:'known',status:'confirmed',start:{dateTime:day+'T15:00:00Z'},end:{dateTime:day+'T15:30:00Z'}}],nextSyncToken:'fixture'});
+  }
   const id='fixture_call';
   if(url==='https://api.retellai.com/v2/register-phone-call'){
     retellRequest=JSON.parse(opts.body);
