@@ -33,7 +33,12 @@ export async function mountForwardingInventory(app,{express,Barber,Assignment,co
   const lines=await client.incomingPhoneNumbers.list({phoneNumber:caller,limit:1});
   return lines.some(line=>line.phoneNumber===caller&&line.accountSid===keys.accountSid&&line.capabilities?.voice===true);
  }
- const inventory={purchase,async lookup(number){return client.lookups.v2.phoneNumbers(number).fetch({fields:'line_type_intelligence'});},
+ const inventory={purchase,async assignmentOperational(owner, assignment){
+  if(!assignment || assignment.status!=="assigned" || String(assignment.barberId)!==String(owner._id))return false;
+  const binding=await lineFor(String(owner._id));
+  if(!binding || binding.destination!==assignment.phoneNumber || binding.providerSid!==assignment.providerSid)return false;
+  return Boolean(await owned(binding));
+ },async lookup(number){return client.lookups.v2.phoneNumbers(number).fetch({fields:'line_type_intelligence'});},
  async option(id,input){
   const row=id&&await choices.findOne({_id:id});
   if(config.demoDedicated&&row?.forwardingInventoryKey===retained)throw Error('FORWARDING_CONFIGURATION_CHANGED');

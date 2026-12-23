@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import {fork} from 'node:child_process';
+import {once} from 'node:events';
+import {generateKeyPairSync, randomBytes, randomUUID} from 'node:crypto';
+import Stripe from 'stripe';
+import twilio from 'twilio';
+import {startHarness} from '../services/retellActionsHarness.js';
+
+const h=await startHarness();
+const origin='https://example.invalid/c6', bundle='com.anonymous.glomobile', googleId='fixture.apps.googleusercontent.com';
+const secret=()=>randomBytes(32).toString('hex');
+const sid=(prefix,n)=>prefix+n.repeat(32);
+const keys={accountSid:sid('AC','1'),token:secret(),apiKeySid:sid('SK','2'),apiKeySecret:secret(),pushCredentialSid:sid('CR','3'),apsEnvironment:'development'};
+const caller='+12025550110', publicNumber='+12025550160', deviceId='fresh-owner-installation';
+const profile={origin,publishableKey:'pk_test_fixture',stripeAccountId:'acct_fixture',taxReviewed:true,
+  identity:{native:{confirmed:true,bundleId:bundle,teamId:'TEAMTEST01'},appleKey:generateKeyPairSync('ec',{namedCurve:'P-256'}).privateKey.export({format:'pem',type:'pkcs8'}),
+    apple:{clientId:bundle,audiences:[bundle],nonceTransform:'DIRECT',keyId:'FIXTURE001'},vaultKey:randomBytes(32).toString('base64'),
+    google:{cloudClientVerified:true,cloudBundleId:bundle,cloudClientType:'IOS',cloudProjectId:'fixture',expectedCloudProjectId:'fixture',audiences:[googleId],
+      iosClientId:googleId,authorizedParties:[googleId],flow:'IOS_AUTHSESSION_PKCE',pkceMethod:'S256',redirectConfirmed:true,nonceTransform:'DIRECT'}},
+  voice:{keys,retell:{apiKey:secret(),signingKey:secret()},agent:{origin,state:'VERIFIED',agentId:'fixture_agent',agentVersion:1},
+    inventory:{caller,destination:'+12025550111',demoDedicated:true,freshPurchaseEnabled:true,verificationCallerAuthorized:true,incoming:origin+'/api/voice/line-check/incoming'},
+    production:{bundleId:bundle,apsEnvironment:'production',releaseProfile:'c6-voice-production-v1',accountSid:keys.accountSid,credentialSid:sid('CR','5'),certExpiresAt:new Date(Date.now()+86400000).toISOString()}},
+  calendar:{allowedCalendarIds:['fixture'],principalEmail:'fixture@example.invalid',clientId:googleId,clientSecret:secret()}};
+const port=h.connection.getClient().options.hosts[0].port;
+const signSecret='whsec_'+secret();
+const child=fork('c6/main.mjs',[],{execArgv:['--experimental-loader','./tests/preview/fresh-hooks.mjs'],env:{
+  PATH:process.env.PATH,SystemRoot:process.env.SystemRoot, NODE_ENV:'test',C6_JWT_SECRET:secret(),C6_CURSOR_KEY:secret(),
+  C6_MONGO_URI:'mongodb://127.0.0.1:'+port+'/glo_device_journey_c6?directConnection=true',C6_STRIPE_SECRET_KEY:'sk_test_fixture',C6_STRIPE_WEBHOOK_SECRET:signSecret,
+  C6_STRIPE_PRICES:JSON.stringify({individual:{standard:'price_indstandard',intro:'price_indintro'},shop:{standard:'price_shopstandard',intro:'price_shopintro'}}),
+  C6_WORKER_OWNER:'render',C6_LEGACY_ROUTE_OWNER:'parent',C6_PROVIDER_PROFILE:JSON.stringify(profile),
+  C6_PROTECTED_LINES_JSON:JSON.stringify({borrowedLine:caller,authorizedCaller:'+12025550112',purchaseExcludedSuffixes:['0110','0111','0112','0113']})}});
+const exit=once(child,'exit');
+let token,sub;
+child.on('message',m=>{if(m.fixtureSubscription)sub=m.fixtureSubscription});
+try{
+  const [ready]=await Promise.race([once(child,'message'),exit.then(()=>{throw Error('C6 failed to boot')})]);
+  const base='http://127.0.0.1:'+ready.port;
+  async function req(path,method='GET',body,headers={}){
+    const res=await fetch(base+path,{method,headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{}),'Idempotency-Key':randomUUID(),...headers},body:body&&JSON.stringify(body)});
+    const json=await res.json();
+    assert.ok(res.ok,method+' '+path+' '+res.status+' '+(json.code??json.reasonCode??JSON.stringify(json)));
+    return json.data??json;
+  }
+  const status=()=>req('/api/onboarding/status?contract=mobile-v1&deviceId='+deviceId);
+  const auth={email:'fixture@example.invalid',password:secret()};
+  await req('/api/auth/register','POST',{...auth,name:'Fresh Owner',phone:'+12025550122'});
+  token=(await req('/api/auth/login','POST',auth)).token;
+  assert.equal((await status()).nextAction.type,'COMPLETE_BUSINESS_SETUP');
+  const week=Object.fromEntries('mon tue wed thu fri sat sun'.split(' ').map(d=>[d,{isClosed:false,open:'09:00',close:'18:00'}]));
+  for(const [part,body] of Object.entries({profile:{personalName:'Fresh Owner',businessName:'Fixture Shop'},services:{services:[{name:'Haircut',durationMinutes:30,price:25}]},
+    schedule:{timezone:'America/New_York',businessHours:week,bufferMinutes:0,defaultServiceDurationMinutes:30},receptionist:{preferredLanguage:'en',greeting:'Welcome to the fixture.',greetingMode:'custom'}}))
+    await req('/api/phone/setup/premium-individual/'+part,'PUT',body);
+  assert.equal((await status()).nextAction.type,'SELECT_NUMBER');
+  const keep='/api/number/options/keep';
+  await req(keep+'/lookup','POST',{publicNumber,confirmed:true});
+  await req(keep,'POST',{publicNumber,carrier:'T_MOBILE_US',simRef:'fixture-sim',providerConfirmed:true});
+  const action=(await status()).nextAction;
+  assert.equal(action.type,'REVIEW_OFFER');await req(action.path);
+  await req('/api/billing/offer/accept','POST',{offerVersion:'glo-usd-individual-20261210-v3',accepted:true});
+  const setup=await req('/api/billing/payment-method/setup','POST',{});
+  const card=once(child,'message');child.send({fixtureCard:setup.setupIntentId});assert.ok((await card)[0].fixtureCardConfirmed);
+  await req('/api/billing/payment-method/confirm','POST',{setupIntentId:setup.setupIntentId});
+  let claim;
+  for(let i=0;i<4;i++){claim=await req('/api/number/resume','POST',{});if(claim.state!=='CLAIM_PENDING')break;}
+  assert.equal(claim.state,'ACTIVATION_PENDING',JSON.stringify(claim));
+  const event={id:'evt_fixture',created:Math.floor(Date.now()/1000),type:'customer.subscription.created',api_version:'2023-10-16',livemode:false,data:{object:sub}};
+  const sig=new Stripe('sk_test_fixture').webhooks.generateTestHeaderString({payload:JSON.stringify(event),secret:signSecret});
+  await req('/api/stripe/test-webhook','POST',event,{'stripe-signature':sig});
+  assert.equal((await status()).nextAction.type,'CONNECT_CALENDAR');
+  const life=await req('/api/billing/subscription/lifecycle');
+  assert.equal(life.status,'TRIALING');
+  assert.ok(Math.abs(Date.parse(life.trialEndsAt)-Date.parse(life.trialStartedAt)-7*86400000)<=1000);
+  await req('/api/number/resume','POST',{});
+  const db=h.connection.getClient().db('glo_device_journey_c6');
+  assert.equal(await db.collection('phonenumberassignments').countDocuments({phoneNumber:'+12025550187',status:'assigned'}),1);
+  assert.equal(await db.collection('c6forwardingpurchases').countDocuments({state:'ROUTED'}),1);
+  await req('/api/calendar/skip','POST',{});
+  await req('/api/phone/personal-calls?deviceId='+deviceId,'PUT',{revision:0,decision:'SKIPPED',numbers:[]});
+  const voice='/api/voice/production/45';
+  const grant=await req(voice+'/token?deviceId='+deviceId);
+  await req(voice+'/registration','POST',{deviceId,challenge:grant.registrationChallenge,outcome:'REGISTERED'});
+  assert.equal((await req(voice+'/registration?deviceId='+deviceId)).state,'SDK_REGISTERED');
+  const probe='/api/phone/verification/activation';
+  assert.equal((await req(probe,'POST',{})).state,'PENDING');
+  const path='/api/voice/line-check/incoming';
+  const params={AccountSid:keys.accountSid,From:caller,To:'+12025550187',CallSid:sid('CA','2'),ParentCallSid:sid('CA','1'),ForwardedFrom:publicNumber};
+  const inbound=await fetch(base+path,{method:'POST',headers:{'x-twilio-signature':twilio.getExpectedTwilioSignature(keys.token,origin+path,params)},body:new URLSearchParams(params)});
+  assert.equal(inbound.status,200);assert.match(await inbound.text(),/sip:fixture_call/);
+  assert.equal((await req(probe)).state,'VERIFIED');
+  token=(await req('/api/auth/login','POST',auth)).token;
+  const last=await status();assert.equal(last.nextAction.type,'READY');
+  assert.equal((await req(last.nextAction.path)).context.accountId,life.businessId);
+  console.log('PASS fresh signup through signed simulated trial, number claim, device registration, forwarded call, AI answer and Dashboard');
+}finally{if(child.connected)child.send({type:'C6_DRAIN'});await exit;await h.close();}

@@ -15,6 +15,7 @@ import { journeyDashboard } from './services/dashboard/JourneyCompletion.js';
 import { mountOwnerDeviceRegistration } from './services/messaging/ownerDeviceRegistration.js';
 import Barber from './models/Barber.js';
 import Assignment from './models/PhoneNumberAssignment.js';
+import { billingLedger } from './services/billing/BillingCommand.js';
 import Subscription from './models/Subscription.js';
 
 function required(key) {
@@ -44,7 +45,7 @@ async function start() {
  if(database==='glo_device_journey_c6') (await import('./services/phone/protectedLines.js')).protectedLines();
  const app=express(), Admission=admissionModel(connection);
  app.disable('x-powered-by');
- for (const model of [Barber,Assignment,Subscription,Admission]) {
+ for (const model of [Barber,Assignment,Subscription,Admission,billingLedger(connection)]) {
    await model.createCollection();
    await model.createIndexes();
  }
@@ -63,7 +64,7 @@ async function start() {
  }
  const {hostedClaim}=await import('./scripts/lib/hostedCheckout.mjs');
  const commercial=await mountCommercialBilling(app,{connection,Barber,Assignment,authenticate:protect,
-   provider:stripe,prices,identity:async owner=>createHash('sha256').update('glo-device-journey-c6:'+owner._id).digest('hex'),checkoutClaim:(id,session)=>hostedClaim(db,app.locals,id,session),phoneOperational:async owner=>Boolean(await app.locals.forwardingCredentials?.(owner)),testOnly:true,env:{GLO_COMMERCIAL_LIFECYCLE_ENABLED:'true',
+   provider:stripe,prices,identity:async owner=>createHash('sha256').update('glo-device-journey-c6:'+owner._id).digest('hex'),checkoutClaim:(id,session)=>hostedClaim(db,app.locals,id,session),phoneOperational:async (owner,assignment)=>owner.numberStrategy==="forward_existing" ? Boolean(await app.locals.forwardingInventory?.assignmentOperational(owner,assignment)) : Boolean(await app.locals.forwardingCredentials?.(owner)),testOnly:true,env:{GLO_COMMERCIAL_LIFECYCLE_ENABLED:'true',
    GLO_COMMERCIAL_NEW_SALES_ENABLED:providers?'true':'false',GLO_COMMERCIAL_TAX_REVIEWED:profile?.taxReviewed===true?'true':'false',GLO_COMMERCIAL_PROVIDER_EXECUTION_ENABLED:'true',
    GLO_JOURNEY_V1_ENABLED:'true',GLO_COMMERCIAL_MAX_CALL_SECONDS:'120',
    GLO_COMMERCIAL_SWEEP_ON_BOOT:'true',GLO_COMMERCIAL_WORKERS_ENABLED:process.env.C6_BILLING_WORKER==='enabled'?'true':'false'}});
