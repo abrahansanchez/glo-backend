@@ -13,19 +13,21 @@ export class AppointmentWorkspace {
   const [admission,s]=await Promise.all([this.staff.canary.assert(businessId,'BOOKING'),this.staff.scope(accountId,businessId,write)]);
   return {...s,phaseCapabilities:admission.capabilities};
  }
- async scope(accountId,businessId,a,write=false){const s=await this.authorizedScope(accountId,businessId,write);if(a&&s.calendarIds!==null&&(!a.staffCalendarId||!s.calendarIds.includes(String(a.staffCalendarId))))throw fail('FORBIDDEN');const rows=await this.staff.CalendarModel.find({businessId}).select('_id active').limit(100).lean();return {...s,calendarStates:Object.fromEntries(rows.map(c=>[String(c._id),c.active]))};}
+ async scope(accountId,businessId,a,write=false){const s=await this.authorizedScope(accountId,businessId,write);if(a&&s.calendarIds!==null&&(!a.staffCalendarId||!s.calendarIds.includes(String(a.staffCalendarId))))throw fail('FORBIDDEN');return this.withCalendarStates(businessId,s);}
+ async withCalendarStates(businessId,s){const rows=await this.staff.CalendarModel.find({businessId}).select('_id active').limit(100).lean();return {...s,calendarStates:Object.fromEntries(rows.map(c=>[String(c._id),c.active]))};}
  actions(a,s){const legacyIndependent=s.business.productType==='individual'&&!!a.staffCalendarId;const can=s.role!=='staff'&&+new Date(a.startAt)>+this.now()&&['confirmed','pending'].includes(a.status);return {prepareCancellation:can,prepareRescheduling:can&&(!a.staffCalendarId||s.calendarStates?.[String(a.staffCalendarId)]!==false),...(legacyIndependent?{reschedulePolicy:'SAME_RETAINED_CALENDAR_ONLY',migrationRequiredForCalendarChange:true,...(s.calendarStates?.[String(a.staffCalendarId)]===false?{rescheduleReasonCode:'STAFF_NOT_ELIGIBLE'}:{})}:{}),ownerGrant:s.role==='owner'&&this.features.ownerGrants&&s.phaseCapabilities.includes('MANAGEMENT'),editRecipient:can&&s.role==='owner',hardDelete:false};}
- async context(accountId,businessId){
-  const [admission,s]=await Promise.all([
-   this.staff.canary.assert(businessId,'BOOKING'),
-   this.staff.scope(accountId,businessId)
-  ]);
-  const caps=admission.capabilities,calendars=await this.staff.calendarsForScope(businessId,s);
+ async context(accountId,businessId,requestScope){
+  const s=requestScope??await this.authorizedScope(accountId,businessId);
+  const caps=s.phaseCapabilities,calendars=await this.staff.calendarsForScope(businessId,s);
   const identity=bookingIdentity(s.business,calendars);if(s.role!=='owner')identity.nextAction=null;return {ownerCalendarId:identity.ownerCalendarId,calendarIdentity:identity,externalCalendarCapabilities:{enabled:this.features.googleCalendar&&caps.includes('CALENDAR'),connectionIsPractitioner:false,sourceScope:'EXPLICIT_PRACTITIONER_ONLY'},businessId,accountId,role:s.role,timeZone:s.business.availability?.timezone,clock:this.now().toISOString(),window:{start:moment(this.now()).tz(s.business.availability?.timezone).format('YYYY-MM-DD'),end:moment(this.now()).tz(s.business.availability?.timezone).add(30,'days').format('YYYY-MM-DD')},calendarIds:s.calendarIds,services:s.business.services.map(v=>({id:String(v._id??v.id??`legacy:${hash(v.name)}`),name:v.name,price:v.price??null,durationMinutes:v.durationMinutes??null})),calendars,capabilities:{prepare:s.role!=='staff',membership:s.role==='owner',googleProvider:'google',googleEnabled:this.features.googleCalendar&&caps.includes('CALENDAR'),notificationPolicyAdministration:this.features.notificationPolicy&&caps.includes('NOTIFICATIONS')&&s.role==='owner',appointmentDelegation:!!this.staff.delegation&&caps.includes('MANAGEMENT'),notificationConsent:!!this.staff.notifications&&caps.includes('NOTIFICATIONS'),reminderConsent:this.staff.notifications?.allowReminders===true&&caps.includes('NOTIFICATIONS'),arbitraryBundles:false,appointmentNotificationPolicyEnabled:s.business.appointmentNotificationPolicyEnabled===true}};}
  sign(value){const raw=Buffer.from(JSON.stringify(value)).toString('base64url');return raw+'.'+createHmac('sha256',this.cursorKey).update(raw).digest('base64url');}
  unsign(cursor){if(typeof cursor!=='string'||cursor.length>2048)throw fail('INVALID_CURSOR');const [raw,mac,...extra]=cursor.split('.'),expected=createHmac('sha256',this.cursorKey).update(raw||'').digest();let actual;try{actual=Buffer.from(mac||'','base64url');if(extra.length||actual.length!==expected.length||!timingSafeEqual(actual,expected))throw Error();return JSON.parse(Buffer.from(raw,'base64url').toString());}catch{throw fail('INVALID_CURSOR');}}
- async range(accountId,businessId,{from,to,cursor,limit=100,calendarId}={}){
-  const s=await this.scope(accountId,businessId),start=new Date(from),end=new Date(to),n=Number(limit);
+ async range(accountId,businessId,{from,to,cursor,limit=100,calendarId}={},requestScope){
+  // OWNER selects only appointments with no staff calendar, so none of their
+  // allowed actions depends on staff-calendar active flags.
+  const authorized=requestScope??await this.authorizedScope(accountId,businessId);
+  const s=calendarId==='OWNER'?authorized:await this.withCalendarStates(businessId,authorized);
+  const start=new Date(from),end=new Date(to),n=Number(limit);
   if(!Number.isFinite(+start)||!Number.isFinite(+end)||+end<=+start||+end-+start>31*86400000||!Number.isInteger(n)||n<1||n>100||calendarId&&calendarId!=='OWNER'&&!/^[a-f0-9]{24}$/.test(calendarId))throw fail('INVALID_RANGE');
   if(calendarId==='OWNER'&&s.business.productType==='shop')throw fail('INVALID_RANGE');
   if(calendarId==='OWNER'&&s.calendarIds!==null||calendarId&&calendarId!=='OWNER'&&s.calendarIds!==null&&!s.calendarIds.includes(calendarId))throw fail('FORBIDDEN');

@@ -3,7 +3,10 @@ import express from 'express';
 import {protect} from '../middleware/authMiddleware.js';
 export function bookingFoundationRoutes({service,billing,workspace,calls,authenticate=protect}) {
   const router=express.Router();router.use((q,r,n)=>{r.set('Cache-Control','no-store');n();});router.use(authenticate);
-  router.use('/businesses/:businessId',async(req,res,next)=>{try{await service.canary.assert(req.params.businessId,'BOOKING');await service.scope(String(req.user._id),req.params.businessId);if(!await billing(req.params.businessId)){
+  router.use('/businesses/:businessId',async(req,res,next)=>{try{
+   const [admission,scope]=await Promise.all([service.canary.assert(req.params.businessId,'BOOKING'),service.scope(String(req.user._id),req.params.businessId)]);
+   res.locals.bookingScope={...scope,phaseCapabilities:admission.capabilities};
+   if(!await billing(req.params.businessId,scope.business)){
  const setupOnly=String(req.user._id)===req.params.businessId&&['GET','POST','PUT'].includes(req.method)&&/^\/calendars(?:\/[a-f0-9]{24})?$/.test(req.path);
  const authority=setupOnly?await req.app?.locals?.commercialBilling?.service.provisioningAuthority(req.params.businessId):null;
  if(authority?.authorized!==true)return res.status(403).json({reasonCode:'BUSINESS_SUBSCRIPTION_REQUIRED'});
@@ -25,8 +28,8 @@ export function bookingFoundationRoutes({service,billing,workspace,calls,authent
   router.post('/businesses/:businessId/availability',run(req=>service.select({businessId:req.params.businessId,accountId:String(req.user._id),calendarId:req.body.calendarId,serviceId:req.body.serviceId,startAt:req.body.startAt})));
   if(workspace){
    router.get('/businesses/:businessId/dashboard',journeyDashboard({Barber:service.BarberModel,workspace}));
-   router.get('/businesses/:businessId/context',run(req=>workspace.context(String(req.user._id),req.params.businessId)));
-   router.get('/businesses/:businessId/calendars/range',run(req=>workspace.range(String(req.user._id),req.params.businessId,req.query)));
+   router.get('/businesses/:businessId/context',run(req=>workspace.context(String(req.user._id),req.params.businessId,req.res.locals.bookingScope)));
+   router.get('/businesses/:businessId/calendars/range',run(req=>workspace.range(String(req.user._id),req.params.businessId,req.query,req.res.locals.bookingScope)));
    router.get('/businesses/:businessId/appointments/:id',run(req=>workspace.details(String(req.user._id),req.params.businessId,req.params.id)));
    router.post('/businesses/:businessId/appointments/:id/actions/prepare',run(req=>workspace.prepare(String(req.user._id),req.params.businessId,req.params.id,req.body)));
    router.post('/businesses/:businessId/actions/commit',run(req=>workspace.commit(String(req.user._id),req.params.businessId,req.body)));

@@ -12,7 +12,6 @@ import { provisionCommercial } from './services/billing/CommercialRepository.js'
 import { admissionModel } from './models/BookingPhaseAdmission.js';
 import { createOwnerOnboardingHandlers } from './services/ownerOnboardingStatus.js';
 import { protect } from './middleware/authMiddleware.js';
-import { journeyDashboard } from './services/dashboard/JourneyCompletion.js';
 import { mountOwnerDeviceRegistration } from './services/messaging/ownerDeviceRegistration.js';
 import Barber from './models/Barber.js';
 import Assignment from './models/PhoneNumberAssignment.js';
@@ -50,6 +49,7 @@ async function start() {
  app.disable('x-powered-by');
  if(database===signupDatabase){
    const screenReads=[
+    [/^\/api\/booking\/v1\/workspaces$/,'workspaces'],
     [/^\/api\/onboarding\/status$/,'onboarding'],
     [/^\/api\/booking\/v1\/businesses\/[a-f0-9]{24}\/(context|dashboard|calendars\/range)$/,'booking'],
     [/^\/api\/calendar\/businesses\/[a-f0-9]{24}\/connections$/,'googleConnections'],
@@ -145,8 +145,7 @@ async function start() {
  app.get('/api/phone/setup',protect,getPhoneSetup);
  app.put('/api/phone/forwarding/carrier',protect,savePhoneCarrier);
  app.get('/api/onboarding/completion',protect,handlers.completion);
- const appointments=mountBooking(app,cursorKey);
- app.get('/api/booking/v1/businesses/:businessId/dashboard',protect,journeyDashboard({Barber,workspace:appointments}));
+ mountBooking(app,cursorKey);
  await mountOwnerDeviceRegistration(app,{Barber,protect});
  app.get('/api',(_req,res)=>res.json({revision}));
  app.get('/health/ready',async(_req,res)=>{

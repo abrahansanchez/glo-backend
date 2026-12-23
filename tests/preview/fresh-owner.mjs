@@ -176,5 +176,21 @@ try{
   token=(await req('/api/auth/login','POST',auth)).token;
   const last=await status();assert.equal(last.nextAction.type,'READY');
   assert.equal((await req(last.nextAction.path)).context.accountId,life.businessId);
+  if(process.argv.includes('--up-next')){
+    // The harness owns this disposable database. Count actual DB reads on an authenticated reopen.
+    const starts=new Date(Date.now()+3600000),ends=new Date(+starts+1800000);
+    const owner=(await db.collection('barbers').findOne({email:auth.email}))._id;
+    const saved=await db.collection('appointments').insertOne({barberId:owner,startAt:starts,endAt:ends,status:'confirmed',service:'Fixture haircut'});
+    const root='/api/booking/v1/businesses/'+life.businessId;
+    const day='?calendarId=OWNER&from='+new Date().toISOString()+'&to='+new Date(+ends+3600000).toISOString();
+    await db.command({profile:2});
+    for(const [label,path] of [['workspaces','/api/booking/v1/workspaces'],['context',root+'/context'],['range',root+'/calendars/range'+day],['dashboard',last.nextAction.path]]){
+      const start=new Date(),data=await req(path);
+      if(label==='range'||label==='dashboard')assert.ok((data.schedule??data).items.some(item=>item.id===String(saved.insertedId)));
+      const reads=await db.collection('system.profile').countDocuments({ts:{$gte:start},op:{$in:['query','command']},$or:[{'command.find':{$exists:true}},{'command.aggregate':{$exists:true}}],ns:{$ne:database+'.system.profile'}});
+      console.log(label,'read operations:',reads);
+    }
+    await db.command({profile:0});
+  }
   console.log('PASS fresh signup through signed simulated trial, number claim, device registration, forwarded call, AI answer and Dashboard');
 }finally{if(child.connected)child.send({type:'C6_DRAIN'});await exit;await h.close();}
