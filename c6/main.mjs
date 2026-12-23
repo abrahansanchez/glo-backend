@@ -49,6 +49,26 @@ async function start() {
  const app=express(), Admission=admissionModel(connection);
  app.disable('x-powered-by');
  if(database===signupDatabase){
+   const screenReads=[
+    [/^\/api\/onboarding\/status$/,'onboarding'],
+    [/^\/api\/booking\/v1\/businesses\/[a-f0-9]{24}\/(context|dashboard|calendars\/range)$/,'booking'],
+    [/^\/api\/calendar\/businesses\/[a-f0-9]{24}\/connections$/,'googleConnections'],
+    [/^\/api\/phone\/setup$/,'phoneSetup'],
+    [/^\/api\/billing\/subscription\/lifecycle$/,'plan']
+   ];
+   app.use((req,res,next)=>{
+    if(req.method==='GET'){
+     for(const [pattern,label] of screenReads){
+      const match=pattern.exec(req.path);
+      if(!match)continue;
+      const start=performance.now();
+      res.once('finish',()=>console.info(JSON.stringify({operation:'C6_SCREEN_READ',screen:match[1]||label,
+       http:res.statusCode,durationMs:Math.round(performance.now()-start)})));
+      break;
+     }
+    }
+    next();
+   });
    app.use('/api/auth',(req,res,next)=>{
      if(req.method==='POST' && /^\/(?:register\/?$|providers\/)/i.test(req.path) &&
        createHash('sha256').update(req.get('x-glo-signup-invite')||'').digest('hex')!==process.env.C6_SIGNUP_INVITE_SHA256)

@@ -44,7 +44,9 @@ export function ownedNumberDetails(b,assignment,phone){
  return {assigned,value:assigned?(assignment?.phoneNumber||b.inboundRoutingNumber||b.twilioNumber||b.assignedTwilioNumber||b.forwardToNumber||null):null,strategy:phone.strategy,status:assignment?.status||null,source:assignment?'ASSIGNMENT_RECORD':assigned?'LEGACY_MIRROR_UNVERIFIED':'NONE',forwardingStatus:phone.forwardingStatus,forwardingVerified:phone.assigned&&phone.forwarding?.independentlyVerified===true,forwardingVerifiedAt:phone.forwarding?.independentlyVerifiedAt??null,...(phone.strategy==='forward_existing'?{forwardingOwnerConfirmed:phone.forwarding?.ownerConfirmed===true,forwardingSetupState:phone.forwarding?.setupState??'NOT_CONFIGURED'}:{})};
 }
 export function createOwnerOnboardingHandlers({Barber,Subscription,Assignment,env={},now=()=>new Date(),admissionNow=now,billingReviewOwner,identitySetupOnly=false}){
- const run=(fn,{includeCommercialProjection=true,resume=false}={})=>async(req,res)=>{let receipt=null;try{const id=req.user?._id||req.user?.id;if(!id)return res.status(401).json({code:'UNAUTHORIZED'});const b=await Barber.findById(id).lean();if(!b)return res.status(404).json({code:'BARBER_NOT_FOUND'});if(resume)receipt=savedCompletion(b);const payload=await fn(b);const commercial=req.app?.locals?.commercialBilling?.service;if(includeCommercialProjection&&commercial&&payload.data){const state=await commercial.repository.account(String(b._id));if(state){const c=await commercial.status(String(b._id));payload.data.commercial=c;
+ const run=(fn,{includeCommercialProjection=true,resume=false}={})=>async(req,res)=>{let receipt=null;try{const id=req.user?._id||req.user?.id;if(!id)return res.status(401).json({code:'UNAUTHORIZED'});const b=await Barber.findById(id).lean();if(!b)return res.status(404).json({code:'BARBER_NOT_FOUND'});if(resume)receipt=savedCompletion(b);const commercial=req.app?.locals?.commercialBilling?.service;
+ const [payload,state]=await Promise.all([fn(b),includeCommercialProjection&&commercial?commercial.repository.account(String(b._id)):null]);
+ if(includeCommercialProjection&&commercial&&payload.data){if(state){const c=await commercial.status(String(b._id));payload.data.commercial=c;
    const keep=state.terms?.version===JOURNEY_OFFER_VERSION && ['PREACTIVATION','PAYMENT_METHOD_VERIFIED','PREACTIVATION_PAUSED'].includes(c.status)
     ?await savedForwardingChoice(Barber.db.db,b._id):null;
    if(keep&&!supportedForwarding(keep,commercial.now()))
@@ -94,7 +96,9 @@ export function createOwnerOnboardingHandlers({Barber,Subscription,Assignment,en
   ...(e.code==='PRODUCT_CHANGE_REVIEW_REQUIRED'?{reasonCode:e.code}:{}),
   ...(receipt&&!denied?{completion:receipt,nextAction:dashboardAction(receipt.ownerId)}:{})});}};
  const data=async b=>{
-  const sub=await ownerSubscription(Subscription,b),assignment=await Assignment.findOne({barberId:b._id,role:'inbound_routing'}).lean(),effective=effectiveOwnerSubscription(b,sub,now());
+  const [sub,assignment]=await Promise.all([ownerSubscription(Subscription,b),
+   Assignment.findOne({barberId:b._id,role:'inbound_routing'}).lean()]);
+  const effective=effectiveOwnerSubscription(b,sub,now());
   const copy={...b,subscriptionStatus:effective.status};if(!hasBookableCatalogueFacts(b))copy.services=[];
   // Step views are not persisted receptionist configuration for the new mobile contract.
   if(!b.receptionist?.greeting){const steps=b.onboarding?.stepMap instanceof Map?Object.fromEntries(b.onboarding.stepMap):b.onboarding?.stepMap||{};copy.onboarding={...b.onboarding,stepMap:{...steps,ai_intro:false}};copy.setupCompletedViaCall=false;copy.voiceId=null;copy.voiceSampleUrl=null;}

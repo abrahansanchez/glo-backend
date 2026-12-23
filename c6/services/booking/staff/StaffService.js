@@ -24,6 +24,9 @@ export class StaffService {
   async calendars(accountId,businessId) {
     await this.canary.assert(String(businessId),'BOOKING');
     const scope=await this.scope(accountId,businessId);
+    return this.calendarsForScope(businessId,scope);
+  }
+  async calendarsForScope(businessId,scope) {
     const rows=await this.CalendarModel.find({businessId,...(scope.calendarIds===null?{}:{_id:{$in:scope.calendarIds}})}).select('label active revision services hours timeOff practitionerRole').sort({_id:1}).limit(100).lean();return [...(scope.business.productType==='individual'&&scope.role==='owner'?[implicitOwnerCalendar(scope.business)]:[]),...rows.map(c=>{const row=calendarProjection(scope.business,c);if(scope.role==='staff')row.capabilities={prepare:false,retire:false,editServices:false,editHours:false,editTimeOff:false};return row;})];
   }
   revision(business) { return createHash('sha256').update(JSON.stringify([business.services,business.availability])).digest('hex'); }
