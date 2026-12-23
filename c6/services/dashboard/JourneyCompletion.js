@@ -59,10 +59,12 @@ export function journeyDashboard({Barber,workspace}) {
    if(!service)return res.status(503).json({code:'DASHBOARD_UNAVAILABLE'});
    const account=await service.repository.account(id);
    if(account?.terms?.version!==JOURNEY_OFFER_VERSION)return res.status(404).json({code:'JOURNEY_NOT_AVAILABLE'});
-   const context=await workspace.context(id,id);
-   if(context.role!=='owner'||context.accountId!==id||context.businessId!==id)return res.status(403).json({code:'OWNER_ACCOUNT_REQUIRED'});
    const from=workspace.now();
-   const schedule=await workspace.range(id,id,{from:from.toISOString(),to:new Date(+from+86400000).toISOString(),calendarId:'OWNER'});
+   const [context,schedule]=await Promise.all([
+    workspace.context(id,id),
+    workspace.range(id,id,{from:from.toISOString(),to:new Date(+from+86400000).toISOString(),calendarId:'OWNER'})
+   ]);
+   if(context.role!=='owner'||context.accountId!==id||context.businessId!==id)return res.status(403).json({code:'OWNER_ACCOUNT_REQUIRED'});
    if(!receipt){
     if(context.calendarIdentity?.state!=='READY'||context.ownerCalendarId!=='OWNER')return res.status(409).json({code:'OWNER_CALENDAR_REQUIRED'});
     const owner=await Barber.findById(id).lean();
