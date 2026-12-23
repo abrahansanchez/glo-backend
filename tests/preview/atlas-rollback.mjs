@@ -70,10 +70,22 @@ try {
  const binding=await call.authorize(),proposal=await call.service.prepare(binding,{...call.args,date:slot.toISOString().slice(0,10),time:slot.toISOString().slice(11,16)});
  assert.ok(proposal.proposalId,proposal.reasonCode);const confirm={proposalId:proposal.proposalId,confirmation:'AFFIRMATIVE'};
  const booked=await call.service.commit(binding,confirm);assert.equal(booked.status,'BOOKED');
+ // Seed the synthetic returning owner's subscription projection used by the booking reads.
+ await db.collection('barbers').updateOne({_id:owner._id},{$set:{stripeSubscriptionId:ids.stripeSubscriptionId,stripeCustomerId:ids.stripeCustomerId}});
+ await db.collection('subscriptions').updateOne({barber:owner._id,stripeSubscriptionId:ids.stripeSubscriptionId},{$set:{stripeCustomerId:ids.stripeCustomerId,status:'active',commercialOfferVersion:complete.terms.version,commercialPaidPeriodVerified:true,currentPeriodEndsAt:new Date((t+2592000)*1000)}},{upsert:true});
  async function dashboard(){
    const [ok,s]=await status();assert.equal(ok,200);assert.equal(s.data.businessId,id);assert.equal(s.data.nextAction.type,'READY');
    const [http,b]=await request(s.data.nextAction.path);assert.equal(http,200,b.code);assert.equal(b.data.context.accountId,id);
    assert.equal(b.data.schedule.items.filter(i=>i.id===String(booked.appointmentId)).length,1);
+   const path='/api/booking/v1/businesses/'+id;
+   const qs=new URLSearchParams({from:new Date(+slot-3600000).toISOString(),to:new Date(+slot+3600000).toISOString()});
+   const [r,range]=await request(path+'/calendars/range?'+qs);
+   assert.equal(r,200,'calendar '+r+' '+range.reasonCode);
+   assert.equal(range.data.items.filter(item=>item.source==='APPOINTMENT'&&item.id===String(booked.appointmentId)).length,1);
+   const [d,detail]=await request(path+'/appointments/'+booked.appointmentId);
+   assert.equal(d,200,'detail '+d+' '+detail.reasonCode);assert.equal(detail.data.id,String(booked.appointmentId));
+   console.log('PASS same bearer: READY, Dashboard, calendar range, detail all 200; same booking');
+
  }
  await dashboard();
  linux.stdin.end('drain\n');assert.equal((await output.next()).value,'DRAINED');assert.equal((await linuxExit)[0],0);linux=null;

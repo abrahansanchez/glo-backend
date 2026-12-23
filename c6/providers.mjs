@@ -34,14 +34,17 @@ export async function prepareProviders(app, config, {connection, Barber, Assignm
   const client=twilio(voice.keys.accountSid,voice.keys.token);
   app.locals.productionVoiceSid=await verifiedProductionVoiceSid(voice.production,voice.keys,client);
   if (!app.locals.productionVoiceSid) throw Error('PRODUCTION_VOICE_CREDENTIAL_UNVERIFIED');
-  if(!process.env.C6_LEGACY_DIRECTORY_READ_URI)throw Error('LEGACY_DIRECTORY_REQUIRED');
-  const legacy=await mongoose.createConnection(process.env.C6_LEGACY_DIRECTORY_READ_URI,
-      {autoCreate:false,autoIndex:false,maxPoolSize:1,serverSelectionTimeoutMS:5000}).asPromise();
-    mountLegacyVoice(app,{origin:url.origin,accountSid:voice.keys.accountSid,authToken:voice.keys.token,
-      issuer:config.legacyVoiceIssuer,sessionSecret:process.env.C6_LEGACY_SESSION_SECRET,
-      defaultCallerId:config.legacyOutgoingCallerId,
-      findOwner:id=>legacy.db.collection('barbers').findOne({_id:new mongoose.Types.ObjectId(id)},
-        {projection:{assignedTwilioNumber:1,twilioPhoneNumber:1,twilioNumber:1,accountDeletedAt:1,sessionVersion:1}})});
+  let legacy;
+  if (process.env.C6_LEGACY_ROUTE_OWNER !== 'parent') {
+    if(!process.env.C6_LEGACY_DIRECTORY_READ_URI)throw Error('LEGACY_DIRECTORY_REQUIRED');
+    legacy=await mongoose.createConnection(process.env.C6_LEGACY_DIRECTORY_READ_URI,
+        {autoCreate:false,autoIndex:false,maxPoolSize:1,serverSelectionTimeoutMS:5000}).asPromise();
+      mountLegacyVoice(app,{origin:url.origin,accountSid:voice.keys.accountSid,authToken:voice.keys.token,
+        issuer:config.legacyVoiceIssuer,sessionSecret:process.env.C6_LEGACY_SESSION_SECRET,
+        defaultCallerId:config.legacyOutgoingCallerId,
+        findOwner:id=>legacy.db.collection('barbers').findOne({_id:new mongoose.Types.ObjectId(id)},
+          {projection:{assignedTwilioNumber:1,twilioPhoneNumber:1,twilioNumber:1,accountDeletedAt:1,sessionVersion:1}})});
+  }
   const returnUrl=origin+'/calendar/return';
   let stopRelease, guidedWorker;
   return {
@@ -67,6 +70,6 @@ export async function prepareProviders(app, config, {connection, Barber, Assignm
       }
     },
     close:()=>Promise.all([guidedWorker?.close(),stopRelease?.(),identityRuntime.stop()]),
-    closeDirectory:()=>legacy.close()
+    closeDirectory:()=>legacy?.close()
   };
 }

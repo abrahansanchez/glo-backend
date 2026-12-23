@@ -7,10 +7,22 @@ export function mountLegacyVoicePaths(app,forward) {
   app.post('/api/voice/outgoing',(req,res)=>forward(req,res,'/api/voice/outgoing'));
 }
 // Keep the two Mongoose default connections and signing environments separate.
-export function mountHostedC6(app) {
+export function mountHostedC6(app, {legacyInParent = false} = {}) {
   const env = { NODE_ENV: 'production' };
   for (const [key, value] of Object.entries(process.env)) {
     if (key.startsWith('C6_')) env[key] = value;
+  }
+  env.C6_LEGACY_ROUTE_OWNER = legacyInParent ? 'parent' : 'c6';
+  if (legacyInParent) {
+    delete env.C6_LEGACY_DIRECTORY_READ_URI;
+    delete env.C6_LEGACY_SESSION_SECRET;
+    if (env.C6_PROVIDER_PROFILE) {
+      const profile = JSON.parse(env.C6_PROVIDER_PROFILE);
+      delete profile.legacyVoiceIssuer;
+      delete profile.legacyDirectoryTarget;
+      delete profile.legacyOutgoingCallerId;
+      env.C6_PROVIDER_PROFILE = JSON.stringify(profile);
+    }
   }
   const stage = new URL(env.C6_MONGO_URI).pathname === '/glo_render_c6_stage';
   if (stage && env.C6_PREVIEW_DRIVER_ENABLED === 'true') {
@@ -66,7 +78,7 @@ export function mountHostedC6(app) {
     res.on('close', () => { if (!res.writableFinished) upstream.destroy(); });
     req.pipe(upstream);
   }
-  mountLegacyVoicePaths(app,forward);
+  if (!legacyInParent) mountLegacyVoicePaths(app,forward);
   app.use('/c6',(req,res)=>/^\/(?:legacy\/|api\/voice\/outgoing\/?$)/i.test(req.path)?res.sendStatus(404):forward(req,res,req.url));
   return {
     async drain() {

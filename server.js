@@ -88,7 +88,8 @@ const app = express();
 const server = http.createServer(app);
 if (process.env.C6_ENABLED === "true") {
   const { mountHostedC6 } = await import("./hosted-c6.mjs");
-  mountHostedC6(app);
+  const { attachDrain } = await import('./c6-drain.mjs');
+  attachDrain(server, mountHostedC6(app, { legacyInParent: true }));
 }
 
 // Cloudinary SDK reads CLOUDINARY_URL from env automatically.
