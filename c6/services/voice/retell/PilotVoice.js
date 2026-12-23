@@ -1,3 +1,4 @@
+import {openingAgent} from './OpeningVoice.js';
 import {isProviderDatabase} from '../../hostedSignupScope.js';
 import {protectedLines} from '../../phone/protectedLines.js';
 import {personalCallResponse} from '../../phone/PersonalCallRules.js';
@@ -54,12 +55,12 @@ export async function mountPilotVoice(app,{config,connection,models,commercial,p
  // Active and screened calls retain their authority through owner Pause.
  // Commercial end, Stop AI, deleted account or operator admission removal does not.
  const stillEntitled=async(id,{session}={})=>{
-  if(id!==businessId||forwarded&&!await dedicated.owns(id,session))return false;
-  const a=await commercialDb.collection('billingcommercialaccounts').findOne({businessId:id},{session});
-  let b=Barber.findById(id).select('productType staffOnlyAccount accountDeletedAt aiMode');
-  if(session)b=b.session(session);
-  const owner=await b.lean();
-  return !!owner&&owner.productType==='individual'&&!owner.staffOnlyAccount&&!owner.accountDeletedAt&&owner.aiMode!==false&&
+  if(id!==businessId)return false;
+  const owns=()=>!forwarded||dedicated.owns(id,session);
+  const account=()=>commercialDb.collection('billingcommercialaccounts').findOne({businessId:id},{session});
+  const barber=()=>Barber.findById(id).select('productType staffOnlyAccount accountDeletedAt aiMode').session(session||null).lean();
+  const [owned,a,owner]=session?[await owns(),await account(),await barber()]:await Promise.all([owns(),account(),barber()]);
+  return owned&&!!owner&&owner.productType==='individual'&&!owner.staffOnlyAccount&&!owner.accountDeletedAt&&owner.aiMode!==false&&
    !!a&&!a.debt&&commercial.service.usable(a);
  };
  const currentCall=async(parent)=>{
@@ -108,7 +109,7 @@ export async function mountPilotVoice(app,{config,connection,models,commercial,p
      status:'REGISTERING',ownerEpoch:row.ownerEpoch},{$set:{language:owner.preferredLanguage}});
     if(updated.matchedCount!==1)throw Error('PILOT_CALL_NOT_AUTHORIZED');
    }
-   payload={...payload,agent_override:{agent:{language:owner.preferredLanguage==='es'?'es-419':'en-US'},retell_llm:{begin_message:greeting}}};
+   payload={...payload,agent_override:{agent:openingAgent(owner.preferredLanguage),retell_llm:{begin_message:greeting}}};
   }
   const fresh=await repository.findByParentCallId(row._id);
   if(fresh?.status!=='REGISTERING'||fresh.ownerEpoch!==row.ownerEpoch||!await currentCall(row._id))throw Error('PILOT_CALL_NOT_AUTHORIZED');

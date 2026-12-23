@@ -78,6 +78,8 @@ globalThis.fetch=async (url, opts) => {
     if(new URL(process.env.C6_MONGO_URI).pathname==='/glo_render_signup_test'){
       const override=retellRequest.agent_override;
       const root='https://glo-backend-yaho.onrender.com/c6/api/voice/retell';
+      const waiting=override?.retell_llm.general_tools.filter(t=>t.speak_during_execution===true);
+      if(waiting?.length!==2||!['check_bundle_availability','commit_booking'].every(name=>waiting.some(t=>t.name===name&&t.speak_before_execution===false&&t.speak_after_execution===true)))throw Error('FIXTURE_TOOL_WAIT_BEHAVIOR_CHANGED');
       if(override?.agent.webhook_url!==root+'/events'||override?.retell_llm.general_tools.filter(t=>t.url?.startsWith(root+'/tools/')).length!==4)
         throw Error('HOSTED_CALLBACK_OVERRIDE_MISSING');
     }

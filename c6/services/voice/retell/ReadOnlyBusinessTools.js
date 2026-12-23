@@ -106,8 +106,8 @@ export class ReadOnlyBusinessTools {
       externalAvailability:async input=>{if(typeof this.appointmentRepository.checkExternal!=='function')throw readFailure('AVAILABILITY_UNVERIFIED');return this.appointmentRepository.checkExternal({...input,now:this.instant()});},findConflict: query => this.appointmentRepository.findConflict(query), observe: () => {} });
     return result && local.valueOf() > this.instant().getTime();
   }
-  async availability(binding, args) {
-    const s = await this.snapshot(binding);
+  async availability(binding, args, initialSnapshot) {
+    const s = initialSnapshot ?? await this.snapshot(binding);
     if (args.businessRevision !== s.businessRevision) throw readFailure('BUSINESS_CHANGED');
     if(s.data.product){
       if(s.data.calendarIdentity.state!=='READY')throw readFailure(s.data.calendarIdentity.reasonCode||'STAFF_CONFIGURATION_REQUIRED');

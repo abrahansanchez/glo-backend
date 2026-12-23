@@ -45,7 +45,7 @@ export class RetellBookingService {
     if (snapshot.businessRevision !== args.businessRevision) throw fail('BUSINESS_CHANGED');
     const service = snapshot.data.services.find(s => s.id === args.serviceIds[0]);
     if (!service) throw fail('UNKNOWN_SERVICE');
-    const availability = await tools.availability(binding, args);
+    const availability = await tools.availability(binding, args, snapshot);
     if (availability.status !== 'OK') throw fail(availability.reasonCode);
     if (!availability.data.available) throw Object.assign(fail('UNAVAILABLE'), { availability: availability.data });
     // Exact catalogue mapping: never feed a legacy handle to the name-based helper.

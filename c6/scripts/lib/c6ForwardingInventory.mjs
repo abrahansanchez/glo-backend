@@ -1,3 +1,4 @@
+import {openingAgent} from '../../services/voice/retell/OpeningVoice.js';
 import {isProviderDatabase,signupDatabase} from '../../services/hostedSignupScope.js';
 import {protectedLines} from '../../services/phone/protectedLines.js';
 import {forwardingPurchase} from './c6ForwardingPurchase.mjs';
@@ -288,7 +289,7 @@ export async function mountForwardingInventory(app,{express,Barber,Assignment,co
   if(first){
    const owner=await Barber.findById(row._id).select('preferredLanguage receptionist.greeting').lean();
    const response=await registered.registerPhoneCall({agent_id:pin.agentId,agent_version:pin.agentVersion,direction:'inbound',metadata:{glo_registration_attempt:first.attempt},
-    agent_override:{agent:{language:owner.preferredLanguage==='es'?'es-419':'en-US'},retell_llm:{begin_message:owner.receptionist.greeting}}});
+    agent_override:{agent:openingAgent(owner.preferredLanguage),retell_llm:{begin_message:owner.receptionist.greeting}}});
    await rings.updateOne(filter,{$set:{retellId:response.call_id,greetingPrefix:greetingWords(owner.receptionist.greeting).slice(0,3)}});
   }
   const saved=await rings.findOne(filter);if(!saved?.retellId)throw Error('RETELL_REGISTRATION_PENDING');

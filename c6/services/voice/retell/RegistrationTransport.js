@@ -1,3 +1,4 @@
+import {validOpeningAgent} from './OpeningVoice.js';
 const endpoint = 'https://api.retellai.com/v2/register-phone-call';
 const identifier = value => typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(value);
 const safeError = code => Object.assign(new Error(code), { code });
@@ -16,8 +17,7 @@ export function createRetellRegistrationTransport({ enabled = false, allowGreeti
         const override = payload.agent_override;
         const message = override?.retell_llm?.begin_message;
         if (!allowGreetingOverride || Object.keys(override || {}).sort().join(',') !== 'agent,retell_llm'
-          || Object.keys(override.agent || {}).join(',') !== 'language'
-          || !['en-US','es-419'].includes(override.agent.language)
+          || !validOpeningAgent(override.agent)
           || Object.keys(override.retell_llm || {}).join(',') !== 'begin_message'
           || typeof message !== 'string' || !message.trim() || message.length > 240)
           throw safeError('RETELL_REGISTRATION_REQUEST_INVALID');
@@ -35,9 +35,17 @@ export function createRetellRegistrationTransport({ enabled = false, allowGreeti
         if(!Array.isArray(tools)||tools.length!==5||new Set(tools.map(t=>t.name)).size!==5||
           !tools.every(t=>t.name==='end_call'?t.type==='end_call':Object.hasOwn(routes,t.name)&&t.type==='custom'&&t.url===root+'/tools/'+routes[t.name]))
           throw safeError('HOSTED_RETELL_TOOLSET_INVALID');
+        const waitingMessages={
+          check_bundle_availability:"Briefly tell the caller you are checking the requested time, in the caller's current language. Availability is still unknown.",
+          commit_booking:"Briefly tell the caller you are saving the appointment, in the caller's current language. Wait for the result before saying it is booked."
+        };
+        const conversationTools=tools.map(tool=>Object.hasOwn(waitingMessages,tool.name)?{
+          ...tool,speak_before_execution:false,speak_during_execution:true,speak_after_execution:true,
+          execution_message_type:'prompt',execution_message_description:waitingMessages[tool.name]
+        }:tool);
         payload={...payload,agent_override:{
           agent:{...payload.agent_override?.agent,webhook_url:root+'/events'},
-          retell_llm:{...payload.agent_override?.retell_llm,general_tools:tools}}};
+          retell_llm:{...payload.agent_override?.retell_llm,general_tools:conversationTools}}};
       }
       const abort = () => controller.abort();
       signal?.addEventListener('abort', abort, { once: true });
