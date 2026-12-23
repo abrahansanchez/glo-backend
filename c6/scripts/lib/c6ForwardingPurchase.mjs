@@ -1,3 +1,4 @@
+import {signupDatabase} from '../../services/hostedSignupScope.js';
 import {protectedLines} from '../../services/phone/protectedLines.js';
 import {randomUUID} from 'node:crypto';
 
@@ -18,15 +19,23 @@ export function forwardingPurchase({db,client,accountSid,incoming,retained,calle
  async function option(id,input){
   const saved=await choices.findOne({_id:id});
   if(saved?.selected)return {optionId:saved.selected.optionId,number:saved.selected.number};
-  await sourceEligible(id,input.publicNumber);
+  const available=await listChoices(id,input.publicNumber,db.databaseName===signupDatabase?12:1);
+  const number=db.databaseName===signupDatabase ? input.confirmedDestination : available[0];
+  if(!number || !available.includes(number))blocked('FORWARDING_INVENTORY_UNAVAILABLE');
+  return {optionId:'forward-'+randomUUID(),number};
+ }
+ async function listChoices(id,publicNumber,limit=12){
+  await sourceEligible(id,publicNumber);
   const candidates=await client.availablePhoneNumbers('US').local.list({voiceEnabled:true,limit:12});
+  const available=[];
   for(const candidate of candidates){
    const n=candidate.phoneNumber;
-   if(localNumber(n)&&n!==input.publicNumber&&!protectedNumber(n)&&!await choices.findOne({forwardingInventoryKey:n})&&
+   if(localNumber(n)&&n!==publicNumber&&!protectedNumber(n)&&!await choices.findOne({forwardingInventoryKey:n})&&
      !await db.collection('phonenumberassignments').findOne({$or:[{numberKey:n},{phoneNumber:n}]}))
-    return {optionId:'forward-'+randomUUID(),number:n};
+    available.push(n);
+   if(available.length===limit)break;
   }
-  blocked('FORWARDING_INVENTORY_UNAVAILABLE');
+  return available;
  }
  async function record(id,session){return operations.findOne({ownerId:id},{session});}
  async function acquire(id,choice){
@@ -35,6 +44,14 @@ export function forwardingPurchase({db,client,accountSid,incoming,retained,calle
   if(!localNumber(choice.number)||protectedNumber(choice.number))blocked('FORWARDING_CONFIGURATION_CHANGED');
   const binding=await choices.findOne({_id:id,forwardingInventoryKey:choice.number,'selected.optionId':choice.optionId,'selected.publicNumber':choice.publicNumber});
   if(!binding)blocked('FORWARDING_CONFIGURATION_CHANGED');
+  if(db.databaseName===signupDatabase){
+   if(binding.confirmedDestination!==choice.number)blocked('CONFIRM_DESTINATION_PURCHASE');
+   // One paid number across the entire isolated signup. Keep this fence on ambiguous provider replies.
+   try{
+    await db.collection('signupoperationlimits').updateOne({_id:'purchase',ownerId:id,optionId:choice.optionId},
+      {$setOnInsert:{number:choice.number}},{upsert:true});
+   }catch(e){if(e.code===11000)blocked('SIGNUP_PURCHASE_LIMIT');throw e;}
+  }
   await sourceEligible(id,choice.publicNumber);
   let winner=false;
   const marker='Glo C6 '+choice.optionId;
@@ -73,5 +90,5 @@ export function forwardingPurchase({db,client,accountSid,incoming,retained,calle
    if(!exact.some(line=>line.phoneNumber===choice.number))blocked('FORWARDING_INVENTORY_UNAVAILABLE');
   }
  }
- return {option,record,acquire,review};
+ return {option,listChoices,record,acquire,review};
 }

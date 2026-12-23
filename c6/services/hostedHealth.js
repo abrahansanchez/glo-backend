@@ -4,10 +4,10 @@ export function recordSweep(name, ok) {
   heartbeats.set(name, { ok, at: Date.now() });
 }
 
-export async function hostedHealth({db, production, revision, billing}) {
+export async function hostedHealth({db, production, signup = false, revision, billing}) {
   const now = Date.now();
   const recent = timestamp => timestamp && now - Number(timestamp) < 120000;
-  const required = production ? ['release', 'closeout', 'push', 'guided'] : [];
+  const required = production ? ['release', 'closeout', 'push', 'guided'] : signup ? ['closeout', 'push', 'guided'] : [];
   const workers = { billing: Boolean(billing.enabled && recent(billing.lastSuccessAt) && !billing.lastError) };
   for (const name of required) {
     const beat = heartbeats.get(name);

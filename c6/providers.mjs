@@ -1,3 +1,4 @@
+import {isProviderDatabase} from './services/hostedSignupScope.js';
 import express from 'express';
 import {mountLegacyVoice} from './routes/legacyOutgoing.js';
 import mongoose from 'mongoose';
@@ -19,7 +20,7 @@ export async function prepareProviders(app, config, {connection, Barber, Assignm
   const {origin, identity, voice, calendar} = config;
   const url = new URL(origin);
   if (origin !== url.origin + '/c6' || url.protocol !== 'https:' ||
-      connection.name !== 'glo_device_journey_c6' || !Array.isArray(calendar.allowedCalendarIds) ||
+      !isProviderDatabase(connection.name) || !Array.isArray(calendar.allowedCalendarIds) ||
       !calendar.allowedCalendarIds.length) throw Error('HOSTED_PROFILE_INVALID');
   const identityRuntime = await mountSignupProfile({connection, hostedConnection:connection,
     revision, Barber, Assignment, Subscription, deviceJourney:true, credentials:{...identity,jwtSecret},

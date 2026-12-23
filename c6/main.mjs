@@ -1,3 +1,4 @@
+import {isProviderDatabase,signupDatabase,checkSignupScope} from './services/hostedSignupScope.js';
 import {hostedHealth} from './services/hostedHealth.js';
 import express from 'express';
 import mongoose from 'mongoose';
@@ -25,7 +26,7 @@ function required(key) {
 async function start() {
  const uri=required('C6_MONGO_URI');
  const database=new URL(uri).pathname.slice(1);
- if (!['glo_render_c6_stage','glo_device_journey_c6'].includes(database)) throw Error('C6_DATABASE_REQUIRED');
+ if (database!=='glo_render_c6_stage' && !isProviderDatabase(database)) throw Error('C6_DATABASE_REQUIRED');
  const jwt=required('C6_JWT_SECRET'),cursorKey=required('C6_CURSOR_KEY');
  if (jwt.length<32 || cursorKey.length<32) throw Error('C6_SIGNING_KEY_REQUIRED');
  process.env.JWT_SECRET=jwt;
@@ -40,21 +41,30 @@ async function start() {
  const revision=(await readFile(new URL('./REVISION',import.meta.url),'utf8')).trim();
  await mongoose.connect(uri,{autoIndex:false,autoCreate:false,maxPoolSize:8,serverSelectionTimeoutMS:5000});
  const connection=mongoose.connection,db=connection.db;
+ const profile=process.env.C6_PROVIDER_PROFILE ? JSON.parse(process.env.C6_PROVIDER_PROFILE) : null;
+ await checkSignupScope(db,profile,process.env);
  const hello=await db.admin().command({hello:1});
  if (!hello.setName && hello.msg!=='isdbgrid') throw Error('REPLICA_SET_REQUIRED');
- if(database==='glo_device_journey_c6') (await import('./services/phone/protectedLines.js')).protectedLines();
+ if(isProviderDatabase(database)) (await import('./services/phone/protectedLines.js')).protectedLines();
  const app=express(), Admission=admissionModel(connection);
  app.disable('x-powered-by');
+ if(database===signupDatabase){
+   app.use('/api/auth',(req,res,next)=>{
+     if(req.method==='POST' && /^\/(?:register\/?$|providers\/)/i.test(req.path) &&
+       createHash('sha256').update(req.get('x-glo-signup-invite')||'').digest('hex')!==process.env.C6_SIGNUP_INVITE_SHA256)
+       return res.status(403).json({code:'SIGNUP_INVITE_REQUIRED'});
+     next();
+   });
+ }
  for (const model of [Barber,Assignment,Subscription,Admission,billingLedger(connection)]) {
    await model.createCollection();
    await model.createIndexes();
  }
  await provisionCommercial(db);
- const profile=process.env.C6_PROVIDER_PROFILE ? JSON.parse(process.env.C6_PROVIDER_PROFILE) : null;
- if(database==='glo_device_journey_c6' && !profile) throw Error('CUSTOMER_PROFILE_REQUIRED');
+ if(isProviderDatabase(database) && !profile) throw Error('CUSTOMER_PROFILE_REQUIRED');
  let providers;
  if (profile) {
-   if (database!=='glo_device_journey_c6' || process.env.C6_WORKER_OWNER!=='render') throw Error('HOSTED_OWNERSHIP_REQUIRED');
+   if (!isProviderDatabase(database) || process.env.C6_WORKER_OWNER!=='render') throw Error('HOSTED_OWNERSHIP_REQUIRED');
    const {inspectStripeSandbox}=await import('./services/billing/StripeSandboxPreflight.js');
    if ((await stripe.accounts.retrieve()).id!==profile.stripeAccountId) throw Error('STRIPE_ACCOUNT_MISMATCH');
    const catalogue=await inspectStripeSandbox({secretKey:key,makeProvider:()=>stripe,publishableKey:profile.publishableKey,prices});
@@ -113,7 +123,7 @@ async function start() {
  await mountOwnerDeviceRegistration(app,{Barber,protect});
  app.get('/api',(_req,res)=>res.json({revision}));
  app.get('/health/ready',async(_req,res)=>{
-   const health=await hostedHealth({db,production:database==='glo_device_journey_c6',revision,billing:commercial.workerState});
+   const health=await hostedHealth({db,production:database==='glo_device_journey_c6',signup:database===signupDatabase,revision,billing:commercial.workerState});
    res.set('Cache-Control','no-store').status(health.ready?200:503).json(health);
  });
  if(process.env.C6_PREVIEW_DRIVER_ENABLED==='true'){

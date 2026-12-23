@@ -1,3 +1,4 @@
+import {isProviderDatabase} from '../../services/hostedSignupScope.js';
 import {protectedLines} from '../../services/phone/protectedLines.js';
 import {forwardingPurchase} from './c6ForwardingPurchase.mjs';
 import twilio from 'twilio';
@@ -10,7 +11,7 @@ export async function mountForwardingInventory(app,{express,Barber,Assignment,co
  const {destination:retained,providerSid:retainedSid,caller}=config;
  const pairingWords='maple velvet copper lemon robin ocean marble cedar tulip silver river amber willow purple coral meadow'.split(' ');
  const base='/api/voice/line-check',incoming=origin+base+'/incoming';
- if(Barber.db.name!=='glo_device_journey_c6'||config.incoming!==incoming||pin.state!=='VERIFIED'||pin.origin!==origin||
+ if(!isProviderDatabase(Barber.db.name)||config.incoming!==incoming||pin.state!=='VERIFIED'||pin.origin!==origin||
     retained===caller||retained===protectedLines().borrowedLine||(caller===protectedLines().borrowedLine&&!config.verificationCallerAuthorized))throw Error('FORWARDING_SCOPE_INVALID');
  const db=Barber.db.db,choices=db.collection('journeynumberchoices'),probes=db.collection('journeylineprobes'),rings=db.collection('c6dedicatedrings');
  const registered=createRetellRegistrationTransport({enabled:true,allowGreetingOverride:true,apiKey:retell.apiKey,http});

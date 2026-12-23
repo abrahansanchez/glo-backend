@@ -1,3 +1,4 @@
+import {isProviderDatabase} from '../hostedSignupScope.js';
 import {protectedLines} from './protectedLines.js';
 import {Types} from 'mongoose';
 import {randomUUID} from 'node:crypto';
@@ -11,7 +12,7 @@ export async function bindJourneyLine(db,owner,session){
  if(!line || line.provider!=='twilio' || !validNumber(line.phoneNumber) || line.phoneNumber!==line.numberKey ||
     owner.inboundRoutingNumber!==line.phoneNumber || owner.inboundRoutingSid!==line.providerSid || !/^PN[0-9a-f]{32}$/i.test(line.providerSid))
   throw Object.assign(Error('NUMBER_OWNERSHIP_UNVERIFIED'),{code:'NUMBER_OWNERSHIP_UNVERIFIED'});
- const borrowed=db.databaseName==='glo_device_journey_c6' && line.phoneNumber===protectedLines().borrowedLine;
+ const borrowed=isProviderDatabase(db.databaseName) && line.phoneNumber===protectedLines().borrowedLine;
  return {...(borrowed?{borrowedTestLine:true}:{}),assignmentId:line._id,phoneNumber:line.phoneNumber,providerSid:line.providerSid};
 }
 
@@ -21,7 +22,7 @@ export async function scheduleJourneyRelease(db,account,session){
  if(account.terms?.version!==JOURNEY_OFFER_VERSION || account.status!=='ENDED' || !account.journeyLine)return null;
  const end=new Date(account.serviceEndsAt);
  if(!Number.isFinite(+end))throw Error('SERVICE_END_REQUIRED');
- if(account.journeyLine.borrowedTestLine===true || db.databaseName==='glo_device_journey_c6' && account.journeyLine.phoneNumber===protectedLines().borrowedLine)return {serviceEnd:end,state:'BORROWED_TEST_LINE',releaseAt:null};
+ if(account.journeyLine.borrowedTestLine===true || isProviderDatabase(db.databaseName) && account.journeyLine.phoneNumber===protectedLines().borrowedLine)return {serviceEnd:end,state:'BORROWED_TEST_LINE',releaseAt:null};
  const key=account.stripeSubscriptionId;
  const record={businessId:account.businessId,...account.journeyLine,serviceEnd:end,releaseAt:new Date(+end+6*day),
   strategy:account.phoneStrategy,status:'SCHEDULED'};
@@ -36,7 +37,7 @@ export async function scheduleJourneyRelease(db,account,session){
 export async function reconcileJourneyRelease(db,key,provider,now=new Date()){
  const jobs=db.collection('journeynumberreleases'),job=await jobs.findOne({_id:key});
  if(!job || job.status==='RELEASED' || job.releaseAt>now)return job;
- if(db.databaseName==='glo_device_journey_c6' && job.phoneNumber===protectedLines().borrowedLine)return job;
+ if(isProviderDatabase(db.databaseName) && job.phoneNumber===protectedLines().borrowedLine)return job;
  const filter={_id:key,businessId:job.businessId,assignmentId:job.assignmentId,providerSid:job.providerSid,status:{$ne:'RELEASED'}};
  const lease=randomUUID();
  const acquired=await jobs.findOneAndUpdate({...filter,$or:[{leaseUntil:{$exists:false}},{leaseUntil:{$lte:now}}]},

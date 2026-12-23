@@ -1,8 +1,9 @@
+import {isProviderDatabase} from '../../services/hostedSignupScope.js';
 import {protectedLines} from '../../services/phone/protectedLines.js';
 import {scheduleJourneyRelease} from '../../services/phone/JourneyNumberRelease.js';
 // C6 owns only its local rehearsal workspace. Keep receipts, provider ledgers and historical appointments.
 export function c6DeletionOptions({db,Barber,stripeProvider,calendarService}){
- if(db.databaseName!=='glo_device_journey_c6'||Barber.db.db!==db)throw Error('WRONG_C6_DATABASE');
+ if(!isProviderDatabase(db.databaseName)||Barber.db.db!==db)throw Error('WRONG_C6_DATABASE');
  return {
   async endIndependentBilling(accountId,operationId){
    const owner=await Barber.findById(accountId).lean();

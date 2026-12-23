@@ -1,3 +1,4 @@
+import {isProviderDatabase} from '../../hostedSignupScope.js';
 import {protectedLines} from '../../phone/protectedLines.js';
 import {personalCallResponse} from '../../phone/PersonalCallRules.js';
 import twilio from 'twilio';
@@ -29,7 +30,7 @@ export async function mountPilotVoice(app,{config,connection,models,commercial,p
  const {businessId,origin}=config,db=connection.db;
  const c6=Boolean(loan && config.target==='glo_device_journey_c6' && connection.name===config.target && pathPrefix==='/c6' &&
   did===protectedLines().borrowedLine && walkthroughCaller===protectedLines().authorizedCaller && businessId===loan.ownerId);
- const forwarded=Boolean(dedicated && !loan && !walkthroughCaller && pathPrefix==='/c6' && connection.name==='glo_device_journey_c6' && config.target===connection.name &&
+ const forwarded=Boolean(dedicated && !loan && !walkthroughCaller && pathPrefix==='/c6' && isProviderDatabase(connection.name) && config.target===connection.name &&
   did===dedicated.destination && did!==protectedLines().borrowedLine && /^\+1\d{10}$/.test(did));
  if(dedicated&&!forwarded)throw Error('DEDICATED_FORWARDING_SCOPE_INVALID');
  if(!forwarded&&!c6 && (!['','/walkthrough'].includes(pathPrefix)||(walkthroughCaller||pathPrefix)&&!/^glo_customer_walkthrough_[a-z0-9]+$/.test(config.target)))throw Error('WALKTHROUGH_DATABASE_REQUIRED');

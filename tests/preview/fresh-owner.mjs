@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import {fork} from 'node:child_process';
 import {once} from 'node:events';
-import {generateKeyPairSync, randomBytes, randomUUID} from 'node:crypto';
+import {createHash, generateKeyPairSync, randomBytes, randomUUID} from 'node:crypto';
 import Stripe from 'stripe';
 import twilio from 'twilio';
 import {startHarness} from '../services/retellActionsHarness.js';
 
 const h=await startHarness();
-const origin='https://example.invalid/c6', bundle='com.anonymous.glomobile', googleId='fixture.apps.googleusercontent.com';
+const isolated=process.argv.includes('--isolated');
+const database=isolated?'glo_render_signup_test':'glo_device_journey_c6';
+const invite=randomUUID();
+const origin=isolated?'https://glo-backend-yaho.onrender.com/c6':'https://example.invalid/c6', bundle='com.anonymous.glomobile', googleId='fixture.apps.googleusercontent.com';
 const secret=()=>randomBytes(32).toString('hex');
 const sid=(prefix,n)=>prefix+n.repeat(32);
 const keys={accountSid:sid('AC','1'),token:secret(),apiKeySid:sid('SK','2'),apiKeySecret:secret(),pushCredentialSid:sid('CR','3'),apsEnvironment:'development'};
@@ -22,10 +25,13 @@ const profile={origin,publishableKey:'pk_test_fixture',stripeAccountId:'acct_fix
     production:{bundleId:bundle,apsEnvironment:'production',releaseProfile:'c6-voice-production-v1',accountSid:keys.accountSid,credentialSid:sid('CR','5'),certExpiresAt:new Date(Date.now()+86400000).toISOString()}},
   calendar:{allowedCalendarIds:['fixture'],principalEmail:'fixture@example.invalid',clientId:googleId,clientSecret:secret()}};
 const port=h.connection.getClient().options.hosts[0].port;
+const fixturePassword=secret();
+if(isolated)await h.connection.getClient().db('admin').command({createUser:'fixture_signup',pwd:fixturePassword,roles:[{role:'readWrite',db:database}]});
 const signSecret='whsec_'+secret();
 const child=fork('c6/main.mjs',[],{execArgv:['--experimental-loader','./tests/preview/fresh-hooks.mjs'],env:{
   PATH:process.env.PATH,SystemRoot:process.env.SystemRoot, NODE_ENV:'test',C6_JWT_SECRET:secret(),C6_CURSOR_KEY:secret(),
-  C6_MONGO_URI:'mongodb://127.0.0.1:'+port+'/glo_device_journey_c6?directConnection=true',C6_STRIPE_SECRET_KEY:'sk_test_fixture',C6_STRIPE_WEBHOOK_SECRET:signSecret,
+  C6_SIGNUP_INVITE_SHA256:createHash('sha256').update(invite).digest('hex'),
+  C6_MONGO_URI:'mongodb://'+(isolated?'fixture_signup:'+fixturePassword+'@':'')+'127.0.0.1:'+port+'/'+database+'?directConnection=true&authSource=admin',C6_STRIPE_SECRET_KEY:'sk_test_fixture',C6_STRIPE_WEBHOOK_SECRET:signSecret,
   C6_STRIPE_PRICES:JSON.stringify({individual:{standard:'price_indstandard',intro:'price_indintro'},shop:{standard:'price_shopstandard',intro:'price_shopintro'}}),
   C6_WORKER_OWNER:'render',C6_LEGACY_ROUTE_OWNER:'parent',C6_PROVIDER_PROFILE:JSON.stringify(profile),
   C6_PROTECTED_LINES_JSON:JSON.stringify({borrowedLine:caller,authorizedCaller:'+12025550112',purchaseExcludedSuffixes:['0110','0111','0112','0113']})}});
@@ -36,13 +42,14 @@ try{
   const [ready]=await Promise.race([once(child,'message'),exit.then(()=>{throw Error('C6 failed to boot')})]);
   const base='http://127.0.0.1:'+ready.port;
   async function req(path,method='GET',body,headers={}){
-    const res=await fetch(base+path,{method,headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{}),'Idempotency-Key':randomUUID(),...headers},body:body&&JSON.stringify(body)});
+    const res=await fetch(base+path,{method,headers:{'content-type':'application/json','x-glo-signup-invite':invite,...(token?{authorization:'Bearer '+token}:{}),'Idempotency-Key':randomUUID(),...headers},body:body&&JSON.stringify(body)});
     const json=await res.json();
     assert.ok(res.ok,method+' '+path+' '+res.status+' '+(json.code??json.reasonCode??JSON.stringify(json)));
     return json.data??json;
   }
   const status=()=>req('/api/onboarding/status?contract=mobile-v1&deviceId='+deviceId);
   const auth={email:'fixture@example.invalid',password:secret()};
+  if(isolated)assert.equal((await fetch(base+'/api/auth/register',{method:'POST'})).status,403);
   await req('/api/auth/register','POST',{...auth,name:'Fresh Owner',phone:'+12025550122'});
   token=(await req('/api/auth/login','POST',auth)).token;
   assert.equal((await status()).nextAction.type,'COMPLETE_BUSINESS_SETUP');
@@ -53,7 +60,13 @@ try{
   assert.equal((await status()).nextAction.type,'SELECT_NUMBER');
   const keep='/api/number/options/keep';
   await req(keep+'/lookup','POST',{publicNumber,confirmed:true});
-  await req(keep,'POST',{publicNumber,carrier:'T_MOBILE_US',simRef:'fixture-sim',providerConfirmed:true});
+  let selection={};
+  if(isolated){
+    await assert.rejects(req(keep,'POST',{publicNumber,carrier:'T_MOBILE_US',simRef:'fixture-sim',providerConfirmed:true}),/CONFIRM_DESTINATION_PURCHASE/);
+    const offered=await req(keep+'/destinations','POST',{publicNumber});
+    selection={confirmedDestination:offered.numbers[0],confirmPurchase:true};
+  }
+  await req(keep,'POST',{...selection,publicNumber,carrier:'T_MOBILE_US',simRef:'fixture-sim',providerConfirmed:true});
   const action=(await status()).nextAction;
   assert.equal(action.type,'REVIEW_OFFER');await req(action.path);
   await req('/api/billing/offer/accept','POST',{offerVersion:'glo-usd-individual-20261210-v3',accepted:true});
@@ -71,7 +84,7 @@ try{
   assert.equal(life.status,'TRIALING');
   assert.ok(Math.abs(Date.parse(life.trialEndsAt)-Date.parse(life.trialStartedAt)-7*86400000)<=1000);
   await req('/api/number/resume','POST',{});
-  const db=h.connection.getClient().db('glo_device_journey_c6');
+  const db=h.connection.getClient().db(database);
   assert.equal(await db.collection('phonenumberassignments').countDocuments({phoneNumber:'+12025550187',status:'assigned'}),1);
   assert.equal(await db.collection('c6forwardingpurchases').countDocuments({state:'ROUTED'}),1);
   await req('/api/calendar/skip','POST',{});

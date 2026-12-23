@@ -1,3 +1,4 @@
+import {isProviderDatabase} from '../hostedSignupScope.js';
 import express from 'express';
 import {createPublicKey} from 'node:crypto';
 import {mountAccountCloseout} from './accountStartup.js';
@@ -24,7 +25,7 @@ const enabledPaths=new Map([
 ]);
 
 export async function mountSignupProfile({revision,connection,Barber,Assignment,Subscription,credentials,providerHttp=fetch,deviceJourney=false,closeout,hostedConnection}){
- if(connection.name!==(deviceJourney?'glo_device_journey_c6':signupDatabase) || (connection.host!=='127.0.0.1' && !(deviceJourney && hostedConnection===connection && connection.name==='glo_device_journey_c6')) ||
+ if((deviceJourney?!isProviderDatabase(connection.name):connection.name!==signupDatabase) || (connection.host!=='127.0.0.1' && !(deviceJourney && hostedConnection===connection && isProviderDatabase(connection.name))) ||
     [Barber,Assignment,Subscription].some(model=>model.db!==connection))throw Error('SIGNUP_DATABASE_SCOPE_INVALID');
  const {native,google,apple,appleKey,jwtSecret,vaultKey}=credentials;
  if(!/^[0-9a-f]{64}$/.test(revision)||!native.confirmed||google.cloudClientVerified!==true||

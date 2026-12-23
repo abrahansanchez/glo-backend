@@ -1,3 +1,4 @@
+import {signupDatabase} from './hostedSignupScope.js';
 import {journeyCalendarProgress} from './journeyCalendarProgress.js';
 import {checkForwardingSupport,forwardingProvidersAvailable,sameForwardingLine,supportedForwarding} from './phone/JourneyForwarding.js';
 import {persistedConfigurationCompletion} from './premiumIndividualOnboardingService.js';
@@ -88,6 +89,15 @@ export function journeyNumberRoutes({Barber,Assignment,Subscription,optionsForOw
   });
   return {mode:'UNCONDITIONAL',publicNumber:selected.publicNumber,bridgeNumber:selected.number,nextAction:{type:'REVIEW_FORWARDING',method:'GET',path:'/api/phone/verification/activation/guidance'}};
  }));
+ if(Barber.db.name===signupDatabase){
+  router.post('/options/keep/destinations',run(async({q,id})=>{
+   const {publicNumber}=q.body??{};
+   const lookup=await Barber.db.db.collection('journeycarrierlookups').findOne({_id:id,'result.publicNumber':publicNumber,expiresAt:{$gt:new Date()}});
+   if(!lookup)fail('CONFIRM_ORIGINAL_NUMBER');
+   return {numbers:await q.app.locals.forwardingInventory.purchase.listChoices(id,publicNumber)};
+  }));
+  router.post('/options/select',(_q,r)=>r.status(409).json({code:'KEEP_NUMBER_REQUIRED'}));
+ }
  router.post('/options/keep',run(async({q,id,choices,service})=>{
   const choice=await choices.findOne({_id:id});
   const input=q.body && {...q.body};
@@ -99,6 +109,15 @@ export function journeyNumberRoutes({Barber,Assignment,Subscription,optionsForOw
    Object.assign(input,{country:saved.result.country,lineType:saved.result.lineType});
   }
   if(input)delete input.providerConfirmed;
+  const isolated=Barber.db.name===signupDatabase;
+  const confirmedDestination=isolated && input?.confirmedDestination;
+  if(isolated){
+   if(!/^\+1[2-9]\d{9}$/.test(confirmedDestination)||input?.confirmPurchase!==true||Object.hasOwn(input,'optionId'))
+    fail('CONFIRM_DESTINATION_PURCHASE');
+   if(choice?.selected && choice.selected.number!==confirmedDestination)fail('NUMBER_SELECTION_CHANGED');
+   delete input.confirmedDestination;
+   delete input.confirmPurchase;
+  }
   if(choice?.selected&&input)for(const field of ['country','lineType','deviceModel']){
    if(!Object.hasOwn(input,field)&&choice.selected[field]!==undefined)input[field]=choice.selected[field];
   }
@@ -111,7 +130,7 @@ export function journeyNumberRoutes({Barber,Assignment,Subscription,optionsForOw
    const previous=choice?.selected;
    if(previous && (previous.strategy!=='forward_existing'||!sameForwardingLine(previous,input)))fail('NUMBER_SELECTION_CHANGED');
    if(previous && supportedForwarding(previous,service.now()))return previous;
-   const option=await inventory.option(id,input);
+   const option=await inventory.option(id,isolated?{...input,confirmedDestination}:input);
    const selected=await checkForwardingSupport(q.app.locals.journeyCarrierEligibility,id,option,input,service.now());
    if(previous?.previousMode)selected.previousMode=previous.previousMode;
    if(!forwardingProvidersAvailable(q.app.locals))fail('LINE_VERIFICATION_UNAVAILABLE');
@@ -120,9 +139,10 @@ export function journeyNumberRoutes({Barber,Assignment,Subscription,optionsForOw
    if(inventory.purchase)await choices.createIndex({'selected.publicNumber':1},{unique:true,partialFilterExpression:{'selected.strategy':'forward_existing'}});
    try{
     await choices.updateOne({_id:id,...(previous?{'selected.optionId':previous.optionId}:{selected:{$exists:false}})},
-     {$set:{selected,forwardingInventoryKey:option.number,...(!previous?{activationKey:randomUUID()}:{})}},{upsert:true});
+     {$set:{selected,...(isolated?{confirmedDestination}:{}),forwardingInventoryKey:option.number,...(!previous?{activationKey:randomUUID()}:{})}},{upsert:true});
    }catch(e){if(e.code!==11000)throw e;}
    const stored=(await choices.findOne({_id:id}))?.selected;
+   if(isolated && stored && stored.number!==confirmedDestination)fail('NUMBER_SELECTION_CHANGED');
    if(stored && (stored.optionId===option.optionId||inventory.purchase) && sameForwardingLine(stored,input))return stored;
    fail(stored?'NUMBER_SELECTION_CHANGED':'FORWARDING_INVENTORY_UNAVAILABLE');
   }
