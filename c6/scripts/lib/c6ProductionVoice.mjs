@@ -1,5 +1,6 @@
 import {createVoiceTokenHandler} from '../../controllers/voiceTokenController.js';
 import {registrationRoutes} from '../../services/phone/JourneyVoiceRegistration.js';
+import {signupDatabase} from '../../services/hostedSignupScope.js';
 
 export async function verifiedProductionVoiceSid(policy,keys,client){
  if(policy.bundleId!=='com.anonymous.glomobile'||policy.apsEnvironment!=='production'||
@@ -16,6 +17,7 @@ export async function verifiedProductionVoiceSid(policy,keys,client){
 export function mountProductionVoice(app,{Barber,express,protect}){
  const namespace='production',base='/api/voice/production';
  const approved=['38','39','40','41','42','43','45'];
+ if(Barber.db.name===signupDatabase)approved.push('46');
  app.use(base+'/:build',protect,async(q,r,next)=>{
   if(!approved.includes(q.params.build))return r.status(403).json({code:'VOICE_BUILD_NOT_APPROVED'});
   if(!app.locals.productionVoiceSid)return r.status(503).json({code:'VOICE_PRODUCTION_CREDENTIAL_UNAVAILABLE'});

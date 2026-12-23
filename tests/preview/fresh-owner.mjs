@@ -99,10 +99,17 @@ try{
   assert.equal(await db.collection('c6forwardingpurchases').countDocuments({state:'ROUTED'}),1);
   await req('/api/calendar/skip','POST',{});
   await req('/api/phone/personal-calls?deviceId='+deviceId,'PUT',{revision:0,decision:'SKIPPED',numbers:[]});
-  const voice='/api/voice/production/45';
-  const grant=await req(voice+'/token?deviceId='+deviceId);
-  await req(voice+'/registration','POST',{deviceId,challenge:grant.registrationChallenge,outcome:'REGISTERED'});
-  assert.equal((await req(voice+'/registration?deviceId='+deviceId)).state,'SDK_REGISTERED');
+  if(!isolated)await assert.rejects(req('/api/voice/production/46/token?deviceId='+deviceId),/VOICE_BUILD_NOT_APPROVED/);
+  for(const build of isolated?[43,45,46]:[43,45]){
+    const voice='/api/voice/production/'+build;
+    const grant=await req(voice+'/token?deviceId='+deviceId);
+    const claims=JSON.parse(Buffer.from(grant.token.split('.')[1],'base64url').toString());
+    assert.equal(claims.grants.voice.push_credential_sid,profile.voice.production.credentialSid);
+    assert.equal(claims.grants.identity,grant.identity);
+    assert.equal(claims.grants.voice.incoming.allow,true);
+    assert.equal((await req(voice+'/registration','POST',{deviceId,challenge:grant.registrationChallenge,outcome:'REGISTERED'})).state,'SDK_REGISTERED');
+    assert.equal((await req(voice+'/registration?deviceId='+deviceId)).state,'SDK_REGISTERED');
+  }
   const probe='/api/phone/verification/activation';
   assert.equal((await req(probe,'POST',{})).state,'PENDING');
   const path='/api/voice/line-check/incoming';
