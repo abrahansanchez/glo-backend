@@ -1,4 +1,4 @@
-import {isProviderDatabase} from '../../services/hostedSignupScope.js';
+import {isProviderDatabase,signupDatabase} from '../../services/hostedSignupScope.js';
 import {protectedLines} from '../../services/phone/protectedLines.js';
 import {forwardingPurchase} from './c6ForwardingPurchase.mjs';
 import twilio from 'twilio';
@@ -14,7 +14,9 @@ export async function mountForwardingInventory(app,{express,Barber,Assignment,co
  if(!isProviderDatabase(Barber.db.name)||config.incoming!==incoming||pin.state!=='VERIFIED'||pin.origin!==origin||
     retained===caller||retained===protectedLines().borrowedLine||(caller===protectedLines().borrowedLine&&!config.verificationCallerAuthorized))throw Error('FORWARDING_SCOPE_INVALID');
  const db=Barber.db.db,choices=db.collection('journeynumberchoices'),probes=db.collection('journeylineprobes'),rings=db.collection('c6dedicatedrings');
- const registered=createRetellRegistrationTransport({enabled:true,allowGreetingOverride:true,apiKey:retell.apiKey,http});
+ const registered=createRetellRegistrationTransport({enabled:true,allowGreetingOverride:true,apiKey:retell.apiKey,http,
+  hostedTools:Barber.db.name===signupDatabase?config.hostedTools:undefined});
+ if(Barber.db.name===signupDatabase&&!config.hostedTools)throw Error('HOSTED_RETELL_TOOLS_REQUIRED');
  const purchase=config.freshPurchaseEnabled?forwardingPurchase({db,client,accountSid:keys.accountSid,incoming,retained,caller}):null;
  async function lineFor(id,session){
   const row=await choices.findOne({_id:id,'selected.strategy':'forward_existing'},{session});

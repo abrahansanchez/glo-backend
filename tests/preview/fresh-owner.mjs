@@ -25,6 +25,10 @@ const profile={origin,publishableKey:'pk_test_fixture',stripeAccountId:'acct_fix
     production:{bundleId:bundle,apsEnvironment:'production',releaseProfile:'c6-voice-production-v1',accountSid:keys.accountSid,credentialSid:sid('CR','5'),certExpiresAt:new Date(Date.now()+86400000).toISOString()}},
   calendar:{allowedCalendarIds:['fixture'],principalEmail:'fixture@example.invalid',clientId:googleId,clientSecret:secret()}};
 const port=h.connection.getClient().options.hosts[0].port;
+if(isolated){
+ const routes={read_business_context:'context',check_bundle_availability:'availability',prepare_booking:'prepare-booking',commit_booking:'commit-booking'};
+ profile.voice.inventory.hostedTools={'fixture_agent@1':[{name:'end_call',type:'end_call'},...Object.entries(routes).map(([name,path])=>({name,type:'custom',url:origin+'/api/voice/retell/tools/'+path}))]};
+}
 const fixturePassword=secret();
 if(isolated)await h.connection.getClient().db('admin').command({createUser:'fixture_signup',pwd:fixturePassword,roles:[{role:'readWrite',db:database}]});
 const signSecret='whsec_'+secret();

@@ -4,7 +4,7 @@ const safeError = code => Object.assign(new Error(code), { code });
 
 // Explicit opt-in only; no environment reads or SDK retry machinery. Native fetch
 // follows no redirects here. Neither request nor response envelopes are logged.
-export function createRetellRegistrationTransport({ enabled = false, allowGreetingOverride = false, apiKey, http = globalThis.fetch, deadlineMs = 3000 } = {}) {
+export function createRetellRegistrationTransport({ enabled = false, allowGreetingOverride = false, apiKey, http = globalThis.fetch, deadlineMs = 3000, hostedTools } = {}) {
   if (enabled !== true) return Object.freeze({ registerPhoneCall: async () => { throw safeError('RETELL_TRANSPORT_DISABLED'); } });
   if (typeof apiKey !== 'string' || !apiKey.length || /[\r\n]/.test(apiKey) || typeof http !== 'function'
     || !Number.isInteger(deadlineMs) || deadlineMs < 10 || deadlineMs > 10000) throw safeError('RETELL_TRANSPORT_CONFIGURATION_INVALID');
@@ -28,6 +28,17 @@ export function createRetellRegistrationTransport({ enabled = false, allowGreeti
         || Object.keys(payload.metadata).join(',') !== 'glo_registration_attempt'
         || !/^[a-f\d-]{36}$/.test(payload.metadata.glo_registration_attempt || '')) throw safeError('RETELL_REGISTRATION_REQUEST_INVALID');
       const controller = new AbortController();
+      if (hostedTools) {
+        const root='https://glo-backend-yaho.onrender.com/c6/api/voice/retell';
+        const routes={read_business_context:'context',check_bundle_availability:'availability',prepare_booking:'prepare-booking',commit_booking:'commit-booking'};
+        const tools=hostedTools[payload.agent_id+'@'+payload.agent_version];
+        if(!Array.isArray(tools)||tools.length!==5||new Set(tools.map(t=>t.name)).size!==5||
+          !tools.every(t=>t.name==='end_call'?t.type==='end_call':Object.hasOwn(routes,t.name)&&t.type==='custom'&&t.url===root+'/tools/'+routes[t.name]))
+          throw safeError('HOSTED_RETELL_TOOLSET_INVALID');
+        payload={...payload,agent_override:{
+          agent:{...payload.agent_override?.agent,webhook_url:root+'/events'},
+          retell_llm:{...payload.agent_override?.retell_llm,general_tools:tools}}};
+      }
       const abort = () => controller.abort();
       signal?.addEventListener('abort', abort, { once: true });
       let timer, reader;

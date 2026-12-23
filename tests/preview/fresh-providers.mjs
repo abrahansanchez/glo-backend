@@ -57,6 +57,12 @@ globalThis.fetch=async (url, opts) => {
   const id='fixture_call';
   if(url==='https://api.retellai.com/v2/register-phone-call'){
     retellRequest=JSON.parse(opts.body);
+    if(new URL(process.env.C6_MONGO_URI).pathname==='/glo_render_signup_test'){
+      const override=retellRequest.agent_override;
+      const root='https://glo-backend-yaho.onrender.com/c6/api/voice/retell';
+      if(override?.agent.webhook_url!==root+'/events'||override?.retell_llm.general_tools.filter(t=>t.url?.startsWith(root+'/tools/')).length!==4)
+        throw Error('HOSTED_CALLBACK_OVERRIDE_MISSING');
+    }
     return Response.json({...retellRequest,call_id:id,call_status:'registered',call_type:'phone_call'});
   }
   if(url==='https://api.retellai.com/v2/get-call/'+id && retellRequest){
