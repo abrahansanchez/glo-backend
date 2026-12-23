@@ -83,6 +83,7 @@ async function start() {
  const handlers=createOwnerOnboardingHandlers({Barber,Assignment,Subscription,env:process.env});
  const {stripeSandboxAcceptanceWebhook}=await import('./routes/stripeSandboxAcceptanceWebhook.js');
  app.use('/api/stripe/test-webhook',stripeSandboxAcceptanceWebhook({secretKey:key,signingSecret:required('C6_STRIPE_WEBHOOK_SECRET'),webhooks:stripe.webhooks,service:commercial.service,usage:commercial.usage,
+  reportVerified:database===signupDatabase?(event,http)=>console.info(JSON.stringify({operation:'C6_SIGNED_SANDBOX_DELIVERY',eventRef:createHash('sha256').update(String(event.id)).digest('hex').slice(0,20),http})):undefined,
   fixtureAllows:async event=>{const o=event.data.object;if(typeof o.customer!=='string')return false;
    const a=await db.collection('billingcommercialaccounts').findOne({stripeCustomerId:o.customer});
    if(!a && database===signupDatabase){
