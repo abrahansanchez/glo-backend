@@ -20,9 +20,12 @@ export async function mountForwardingInventory(app,{express,Barber,Assignment,co
  const purchase=config.freshPurchaseEnabled?forwardingPurchase({db,client,accountSid:keys.accountSid,incoming,retained,caller}):null;
  async function lineFor(id,session){
   const row=await choices.findOne({_id:id,'selected.strategy':'forward_existing'},{session});
-  if(!row||row.forwardingInventoryKey!==row.selected.number)return null;
+  return bindingForChoice(row,session);
+ }
+ async function bindingForChoice(row,session){
+  if(row?.selected?.strategy!=='forward_existing'||row.forwardingInventoryKey!==row.selected.number)return null;
   if(row.forwardingInventoryKey===retained)return config.demoDedicated?null:{destination:retained,providerSid:retainedSid};
-  const op=await purchase?.record(id,session);
+  const op=await purchase?.record(row._id,session);
   return op?.state==='ROUTED'&&op.number===row.selected.number&&op.optionId===row.selected.optionId?
    {destination:op.number,providerSid:op.providerSid}:null;
  }
@@ -53,12 +56,18 @@ export async function mountForwardingInventory(app,{express,Barber,Assignment,co
    async reconcileLoan(line,assignment){const expected=await lineFor(id);if(!expected||line?.sid!==expected.providerSid||String(assignment.barberId)!==id||assignment.numberKey!==expected.destination)throw Error('FORWARDING_OWNER_MISMATCH');return line;}};
  }};
  async function currentOwner(id,session){
-  const binding=await lineFor(id,session);if(!binding)return null;
+  return ownerForChoice(await choices.findOne({_id:id,'selected.strategy':'forward_existing'},{session}),session);
+ }
+ async function ownerForChoice(row,session){
+  const binding=await bindingForChoice(row,session);if(!binding)return null;
   const {destination,providerSid}=binding;
-  const row=await choices.findOne({_id:id,forwardingInventoryKey:destination},{session});
-  if(!row||!await Assignment.exists({barberId:row._id,status:'assigned',role:'inbound_routing',phoneNumber:destination,providerSid}).session(session||null))return null;
-  const account=await db.collection('billingcommercialaccounts').findOne({businessId:row._id,status:{$in:['TRIALING','ACTIVE']}},{session});
-  if(account?.journeyLine?.providerSid!==providerSid||account.journeyLine.phoneNumber!==destination||account.journeyLine.publicNumber!==row.selected.publicNumber||!await Barber.exists({_id:row._id,accountDeletedAt:null,productType:'individual'}).session(session||null))return null;
+  const assignment=()=>Assignment.exists({barberId:row._id,status:'assigned',role:'inbound_routing',phoneNumber:destination,providerSid}).session(session||null);
+  const billing=()=>db.collection('billingcommercialaccounts').findOne({businessId:row._id,status:{$in:['TRIALING','ACTIVE']}},{session,projection:{journeyLine:1}});
+  const barber=()=>Barber.exists({_id:row._id,accountDeletedAt:null,productType:'individual'}).session(session||null);
+  const [assigned,account,activeOwner]=session
+   ? [await assignment(),await billing(),await barber()]
+   : await Promise.all([assignment(),billing(),barber()]);
+  if(!assigned||!activeOwner||account?.journeyLine?.providerSid!==providerSid||account.journeyLine.phoneNumber!==destination||account.journeyLine.publicNumber!==row.selected.publicNumber)return null;
   return {...row,destination,providerSid};
  }
  const transport={verificationCallerAvailable,guidedProviderSid:retainedSid,async guidedProviderSids(){const sids=await db.collection('c6forwardingpurchases').distinct('providerSid',{state:'ROUTED'});return config.demoDedicated?sids:[retainedSid,...sids];},evidenceMode:'CARRIER_OBSERVED',async checkCarrier(line){
@@ -125,12 +134,12 @@ export async function mountForwardingInventory(app,{express,Barber,Assignment,co
      expiresAt:{$gt:new Date()},restorationInboundSid:{$exists:false}},{$set:{restorationInboundSid:q.body.CallSid}});
    }
    const choice=await choices.findOne({forwardingInventoryKey:destination});
-   const row=choice&&await currentOwner(choice._id);
-   const archived=choice?.closedForwardingSelection;
-   const providerSid=archived?.number===destination?(await purchase?.record(choice._id))?.providerSid:(choice&&await lineFor(choice._id))?.providerSid;
+   const row=await ownerForChoice(choice);
 
    const xml=new twilio.twiml.VoiceResponse();
    if(!row){
+    const archived=choice?.closedForwardingSelection;
+    const providerSid=archived?.number===destination?(await purchase?.record(choice._id))?.providerSid:(await bindingForChoice(choice))?.providerSid;
     const held=await db.collection('journeynumberreleases').findOne({businessId:choice?._id,providerSid,phoneNumber:destination,
      strategy:'forward_existing',status:{$in:['SCHEDULED','RELEASE_PENDING']}});
     if(!held)return r.sendStatus(409);

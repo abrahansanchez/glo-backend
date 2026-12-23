@@ -150,11 +150,28 @@ try{
     assert.equal((await req(voice+'/registration?deviceId='+deviceId)).state,'SDK_REGISTERED');
   }
   const probe='/api/phone/verification/activation';
-  assert.equal((await req(probe,'POST',{})).state,'PENDING');
+  const started=await req(probe,'POST',{});
+  assert.equal(started.state,'PENDING');
   const path='/api/voice/line-check/incoming';
   const params={AccountSid:keys.accountSid,From:caller,To:'+12025550187',CallSid:sid('CA','2'),ParentCallSid:sid('CA','1'),ForwardedFrom:publicNumber};
-  const inbound=await fetch(base+path,{method:'POST',headers:{'x-twilio-signature':twilio.getExpectedTwilioSignature(keys.token,origin+path,params)},body:new URLSearchParams(params)});
-  assert.equal(inbound.status,200);assert.match(await inbound.text(),/sip:fixture_call/);
+  async function callback(route,fields){
+    const response=await fetch(base+route,{method:'POST',headers:{'x-twilio-signature':twilio.getExpectedTwilioSignature(keys.token,origin+route,fields)},body:new URLSearchParams(fields)});
+    assert.equal(response.status,200);
+    return response.text();
+  }
+  if(process.argv.includes('--carrier-pairing')){
+    delete params.ParentCallSid;
+    const challenge=await callback(path,params);
+    const digits=challenge.match(/digits="(\d{10})"/)?.[1];
+    assert.ok(digits);
+    assert.equal((await req(probe)).state,'PENDING');
+    const query='?operation='+started.operationId;
+    const listener=await callback('/api/voice/line-check/heard'+query,{AccountSid:keys.accountSid,CallSid:sid('CA','1'),To:publicNumber,From:caller,Digits:digits});
+    assert.match(listener,/Gather/);
+    assert.match(await callback('/api/voice/line-check/paired'+query,params),/sip:fixture_call/);
+  }else{
+    assert.match(await callback(path,params),/sip:fixture_call/);
+  }
   assert.equal((await req(probe)).state,'VERIFIED');
   token=(await req('/api/auth/login','POST',auth)).token;
   const last=await status();assert.equal(last.nextAction.type,'READY');
