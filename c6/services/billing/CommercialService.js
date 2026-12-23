@@ -303,6 +303,10 @@ export class CommercialService{
  if(this.pilotStopTracking&&transport.completion==='CONFIRMED'&&parentCallIds.length)
   await registrations.updateMany({businessId:String(b._id),_id:{$in:parentCallIds},commercialStopRequested:true},{$set:{commercialStopConfirmed:true}});
  return {aiAnswering:'NEW_AI_CALLS_BLOCKED',toolAuthority:'REVOKED',activeCallStop:transport,billingCanceled:false};}
+ async hasServiceAccess(accountId){
+  const owner=await this.owner(accountId,false);
+  return billingEntitled(await this.boundAccount(owner),this.now());
+ }
  async status(accountId){
   const b=await this.owner(accountId,false),a=await this.boundAccount(b),value=this.public(a);
   if(this.answering){value.answering=await this.answering.read(accountId,accountId);value.aiAnsweringEligible=value.aiAnsweringEligible&&value.answering.answeringEnabled;}

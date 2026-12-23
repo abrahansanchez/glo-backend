@@ -31,7 +31,7 @@ export async function mountHostedJourney(app,{Barber,Assignment,protect,handlers
  const calendarComponents={sync,exporter,freshness};
  const pathPrefix='/c6';
  mountCalendarSkip(app,{protect,Barber,commercial});
- app.use('/api/calendar',createCalendarRouter({service,...calendarComponents,authenticate:protect,billing:async id=>(await commercial.service.status(id)).commercialReady}));
+ app.use('/api/calendar',createCalendarRouter({service,...calendarComponents,authenticate:protect,billing:id=>commercial.service.hasServiceAccess(id)}));
  // A generic engineering number must never pass a real SIM eligibility check.
  if(app.locals.guidedLineTransport)app.locals.journeyCarrierEligibility={check:app.locals.guidedLineTransport.checkCarrier};
  app.locals.guidedLineRequired=true;

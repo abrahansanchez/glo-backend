@@ -6,7 +6,13 @@ const profile = JSON.parse(process.env.C6_PROVIDER_PROFILE);
 const {inventory, keys} = profile.voice;
 const stock = new Map([[inventory.caller, {phoneNumber:inventory.caller, accountSid:keys.accountSid, capabilities:{voice:true}}]]);
 const offered = '+12025550187';
-const numbers = sid => ({fetch: async () => [...stock.values()].find(line => line.sid === sid)});
+const numbers = sid => ({fetch: async () => {
+  if(process.env.CALENDAR_REOPEN_TIMING==='1'){
+    process.send({fixtureVoiceRead:true});
+    await new Promise(resolve=>setTimeout(resolve,350));
+  }
+  return [...stock.values()].find(line=>line.sid===sid);
+}});
 numbers.list = async ({phoneNumber}) => stock.has(phoneNumber) ? [stock.get(phoneNumber)] : [];
 numbers.create = async data => {
   assert.equal(data.phoneNumber, offered);

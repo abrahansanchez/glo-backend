@@ -19,7 +19,14 @@ export function mountBooking(app, cursorKey){
  const commercialNow=app.locals?.commercialBilling?.service?.now||(()=>new Date());
  const staff=new StaffService({now:operationalNow,clockDomain:'operational-wall-v1',BarberModel:Barber,CalendarModel:Calendar,MembershipModel:Membership,AppointmentModel:Appointment,ProposalModel:Proposal,invitationsRequired:true});
  staff.externalFreshness=app.locals?.googleCalendar?.freshness;
- const billing=async id=>{const b=await Barber.findById(id).lean();if(!b)return false;const sub=await ownerSubscription(Subscription,b),commercial=app.locals?.commercialBilling?.service;if(commercial&&await commercial.repository.account(String(id))&&!(await commercial.status(String(id))).commercialReady)return false;return b.productType==='shop'?shopEntitlement(b,sub,env,commercialNow()):effectiveOwnerSubscription(b,sub,commercialNow()).commercialReady;};
+ const billing=async id=>{
+  const b=await Barber.findById(id).lean();
+  if(!b)return false;
+  const commercial=app.locals?.commercialBilling?.service;
+  if(commercial&&await commercial.repository.account(String(id))&&!await commercial.hasServiceAccess(String(id)))return false;
+  const sub=await ownerSubscription(Subscription,b);
+  return b.productType==='shop'?shopEntitlement(b,sub,env,commercialNow()):effectiveOwnerSubscription(b,sub,commercialNow()).commercialReady;
+ };
  const workspace=new WorkspaceService({staff,Subscription,Assignment,env,now:commercialNow,entitlement:b=>billing(String(b._id))});
  app.use('/api/booking/v1',workspaceRoutes({workspace,authenticate:protect,invitationState:'DISABLED'}));
  const appointments=new AppointmentWorkspace({staff,cursorKey:cursorKey,features:{googleCalendar:app.locals?.googleCalendar?.enabled===true&&app.locals?.googleCalendar?.dispatchEnabled===true}});

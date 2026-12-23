@@ -33,7 +33,7 @@ const fixturePassword=secret();
 if(isolated)await h.connection.getClient().db('admin').command({createUser:'fixture_signup',pwd:fixturePassword,roles:[{role:'readWrite',db:database}]});
 const signSecret='whsec_'+secret();
 const child=fork('c6/main.mjs',[],{execArgv:['--experimental-loader','./tests/preview/fresh-hooks.mjs'],env:{
-  PATH:process.env.PATH,SystemRoot:process.env.SystemRoot, NODE_ENV:'test',C6_JWT_SECRET:secret(),C6_CURSOR_KEY:secret(),
+  PATH:process.env.PATH,SystemRoot:process.env.SystemRoot, NODE_ENV:'test',CALENDAR_REOPEN_TIMING:process.argv.includes('--calendar')?'1':'0',C6_JWT_SECRET:secret(),C6_CURSOR_KEY:secret(),
   C6_SIGNUP_INVITE_SHA256:createHash('sha256').update(invite).digest('hex'),
   C6_MONGO_URI:'mongodb://'+(isolated?'fixture_signup:'+fixturePassword+'@':'')+'127.0.0.1:'+port+'/'+database+'?directConnection=true&authSource=admin',C6_STRIPE_SECRET_KEY:'sk_test_fixture',C6_STRIPE_WEBHOOK_SECRET:signSecret,
   C6_STRIPE_PRICES:JSON.stringify({individual:{standard:'price_indstandard',intro:'price_indintro'},shop:{standard:'price_shopstandard',intro:'price_shopintro'}}),
@@ -41,6 +41,8 @@ const child=fork('c6/main.mjs',[],{execArgv:['--experimental-loader','./tests/pr
   C6_PROTECTED_LINES_JSON:JSON.stringify({borrowedLine:caller,authorizedCaller:'+12025550112',purchaseExcludedSuffixes:['0110','0111','0112','0113']})}});
 const exit=once(child,'exit');
 let token,sub;
+let voiceReads=0;
+child.on('message',m=>{if(m.fixtureVoiceRead)voiceReads++;});
 child.on('message',m=>{if(m.fixtureSubscription)sub=m.fixtureSubscription});
 try{
   const [ready]=await Promise.race([once(child,'message'),exit.then(()=>{throw Error('C6 failed to boot')})]);
@@ -112,11 +114,14 @@ try{
   assert.equal(await db.collection('c6forwardingpurchases').countDocuments({state:'ROUTED'}),1);
   if(isolated && process.argv.includes('--calendar')){
     const business='/api/booking/v1/businesses/'+life.businessId;
+    const readsBefore=voiceReads,start=performance.now();
     const ctx=await req(business+'/context');
     assert.equal(ctx.capabilities.googleEnabled,true,'Reload context disabled Google');
     assert.equal(ctx.externalCalendarCapabilities.enabled,true);
     const root='/api/calendar/businesses/'+life.businessId;
     assert.deepEqual(await req(root+'/connections'),[]);
+    console.log('Calendar context and connections (serial fixture):',Math.round(performance.now()-start),'ms, Voice reads:',voiceReads-readsBefore);
+    assert.equal(voiceReads,readsBefore,'Calendar screen should not wait for a Voice provider');
     const oauth=await req(root+'/oauth','POST',{mode:'export',returnUrl:origin+'/calendar/return'});
     const state=new URL(oauth.authorizationUrl).searchParams.get('state');
     const done=await fetch(base+'/api/calendar/google/callback?code=fixture&state='+state,{redirect:'manual'});
