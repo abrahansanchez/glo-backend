@@ -58,6 +58,14 @@ try {
  await billing.updateOne({_id:prefix},{$set:{product:complete.product,terms:complete.terms,termsHash:complete.termsHash,acceptedAt:complete.acceptedAt}});
  const [ok,initial]=await status();assert.equal(ok,200);assert.equal(initial.data.businessId,id);assert.equal(initial.data.nextAction.type,'CONNECT_CALENDAR');
  console.log('PASS same session reads CONNECT_CALENDAR after fixture correction');
+ const settings=await request('/api/phone/setup/premium-individual/profile','PUT',{personalName:'Rollback Owner',businessName:'Rollback Fixture'});
+ assert.equal(settings[0],200);
+ const greet=await request('/api/phone/setup/premium-individual/receptionist','PUT',{preferredLanguage:'es',greetingMode:'custom',greeting:'Bienvenidos al ensayo.'});
+ assert.equal(greet[0],200);
+ const pushed=await request('/api/push/register','POST',{expoPushToken:'ExpoPushToken['+prefix+']'});
+ assert.equal(pushed[0],200);
+ const skip=await request('/api/calendar/skip','POST',{});
+ assert.equal(skip[0],200);assert.equal(skip[1].data.nextAction.type,'PERSONAL_CALLS');
  // Model the historical completion receipt of a returning barber. No carrier verification is simulated here.
  const hours=Object.fromEntries(['sun','mon','tue','wed','thu','fri','sat'].map(d=>[d,{isClosed:false,open:'00:00',close:'23:59'}]));
  await db.collection('barbers').updateOne({_id:owner._id},{$set:{barberName:'Rollback Fixture',productType:'individual',
@@ -77,6 +85,12 @@ try {
    const [ok,s]=await status();assert.equal(ok,200);assert.equal(s.data.businessId,id);assert.equal(s.data.nextAction.type,'READY');
    const [http,b]=await request(s.data.nextAction.path);assert.equal(http,200,b.code);assert.equal(b.data.context.accountId,id);
    assert.equal(b.data.schedule.items.filter(i=>i.id===String(booked.appointmentId)).length,1);
+   const saved=await db.collection('barbers').findOne({_id:owner._id});
+   assert.equal(saved.preferredLanguage,'es');
+   assert.equal(saved.receptionist.greeting,'Bienvenidos al ensayo.');
+   assert.equal(saved.expoPushToken,'ExpoPushToken['+prefix+']');
+   assert.equal((await db.collection('journeycalendardecisions').findOne({_id:id})).decision,'SKIPPED');
+   const [historyStatus]=await request('/api/dashboard/transcripts');assert.equal(historyStatus,200);
    const path='/api/booking/v1/businesses/'+id;
    const qs=new URLSearchParams({from:new Date(+slot-3600000).toISOString(),to:new Date(+slot+3600000).toISOString()});
    const [r,range]=await request(path+'/calendars/range?'+qs);
@@ -89,7 +103,7 @@ try {
  }
  await dashboard();
  linux.stdin.end('drain\n');assert.equal((await output.next()).value,'DRAINED');assert.equal((await linuxExit)[0],0);linux=null;
- windows=fork(new URL('../../c6/main.mjs',import.meta.url),[],{env:{...env,SystemRoot:process.env.SystemRoot,PATH:process.env.PATH}});
+ windows=fork(process.env.GLO_REHEARSAL_WINDOWS_ENTRY || new URL('../../c6/main.mjs',import.meta.url),[],{env:{...env,C6_LEGACY_ROUTE_OWNER:'parent',C6_WORKER_OWNER:'windows-recovery',SystemRoot:process.env.SystemRoot,PATH:process.env.PATH}});
  const [msg]=await Promise.race([once(windows,'message'),once(windows,'exit').then(()=>{throw Error('WINDOWS_FAILED')})]);
  base='http://127.0.0.1:'+msg.port;
  await dashboard();
