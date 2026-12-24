@@ -31,14 +31,16 @@ export class AnsweringControl{
  constructor({commercial,Barber,environment}){Object.assign(this,{commercial,Barber,environment});this.db=commercial.repository.db;}
  scope(accountId,businessId){if(typeof businessId!=='string'||!/^[a-f0-9]{24}$/.test(businessId))throw answeringError('ANSWERING_BUSINESS_REQUIRED',400);if(accountId!==businessId)throw answeringError('ANSWERING_BUSINESS_FORBIDDEN',403);}
  async owner(accountId,businessId,session){this.scope(accountId,businessId);const query=this.Barber.findById(accountId),b=await(session?query.session(session):query).lean();if(!b||b.accountDeletedAt)throw answeringError('UNAUTHORIZED',401);if(b.staffOnlyAccount||!['individual','shop'].includes(b.productType))throw answeringError('OWNER_ACCOUNT_REQUIRED',403);return b;}
- async project(b,a,{session,fence=false}={}){
+ async project(b,a,{session,fence=false,forwardedLine}={}){
   const now=this.commercial.now(),conditions=[];
   if(ownerPaused(a))conditions.push(answeringCondition('OWNER_PAUSED'));
   if(a?.stopped)conditions.push(answeringCondition('LEGACY_STOPPED'));
   if(b.aiMode===false)conditions.push(answeringCondition('LEGACY_ANSWERING_DISABLED'));
   const access=commercialAccess(a,now);if(!access.eligible)conditions.push(answeringCondition('BILLING_RESTRICTED',access.reasonCode));
   let phone;try{phone=await this.commercial.phoneState(b);}catch{conditions.push(answeringCondition('OPERATIONAL_FAILURE','PHONE_STATUS_UNAVAILABLE'));}
-  if(phone){if(!phone.businessComplete)conditions.push(answeringCondition('SETUP_INCOMPLETE'));if(!phone.assignedAuthorized||!['new_number','forward_existing'].includes(phone.strategy)||phone.strategy==='forward_existing'&&!(phone.forwardingSetupReady??phone.forwardingVerified))conditions.push(answeringCondition('ROUTING_NOT_READY'));}
+  const forwardedThisCall=!!forwardedLine?.providerSid&&forwardedLine.providerSid===b.inboundRoutingSid&&
+   forwardedLine.destination===b.inboundRoutingNumber&&forwardedLine.publicNumber===b.forwardFromNumber;
+  if(phone){if(!phone.businessComplete)conditions.push(answeringCondition('SETUP_INCOMPLETE'));if(!phone.assignedAuthorized||!['new_number','forward_existing'].includes(phone.strategy)||phone.strategy==='forward_existing'&&!forwardedThisCall&&!(phone.forwardingSetupReady??phone.forwardingVerified))conditions.push(answeringCondition('ROUTING_NOT_READY'));}
   if(a&&(a.debt>0||answeringBalance(a,now)<(this.commercial.maxCallSeconds||120)||Math.floor((+new Date(a.serviceEndsAt)-+now)/1000)<(this.commercial.maxCallSeconds||120)))conditions.push(answeringCondition('USAGE_RESTRICTED',a.debt>0?'USAGE_RECONCILIATION_REQUIRED':'AI_CAPACITY_INSUFFICIENT_FOR_BOUNDED_CALL'));
   let environment;try{environment=await this.environment(String(b._id),{session,fence});if(environment.allowed!==true)for(const code of environment.codes||['ENVIRONMENT_DENIED'])conditions.push(answeringCondition('ENVIRONMENT_DENIED',code));}catch{conditions.push(answeringCondition('OPERATIONAL_FAILURE','ENVIRONMENT_STATUS_UNAVAILABLE'));}
   const blockers=conditions.filter(c=>c.category!=='OWNER_PAUSED');
@@ -51,7 +53,7 @@ export class AnsweringControl{
    billingUnchanged:true,usageUnchanged:true,admissionAuthorityUnchanged:true};
  }
  async read(accountId,businessId){const b=await this.owner(accountId,businessId);return this.project(b,await this.commercial.repository.account(businessId));}
- async readBusiness(businessId){return this.read(businessId,businessId);}
+ async readBusiness(businessId,forwardedLine){const b=await this.owner(businessId,businessId);return this.project(b,await this.commercial.repository.account(businessId),{forwardedLine});}
  key(accountId,key){if(typeof key!=='string'||!/^[A-Za-z0-9_-]{16,128}$/.test(key))throw answeringError('IDEMPOTENCY_KEY_REQUIRED',400);return 'answering:'+digest([accountId,key]);}
  async command(accountId,action,input,key){if(!input||Object.keys(input).sort().join(',')!=='businessId,expectedRevision'||!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<0||!['PAUSE','RESUME'].includes(action))throw answeringError('INVALID_ANSWERING_REQUEST',400);await this.owner(accountId,input.businessId);const _id=this.key(accountId,key),requestHash=digest([accountId,action,input.businessId,input.expectedRevision]);
   const recorded=await this.commercial.repository.transaction(async({session,accounts,events})=>{

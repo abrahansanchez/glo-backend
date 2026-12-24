@@ -7,7 +7,7 @@ export function mountRestorationCheck(app,{Barber,Assignment,protect,transport,n
  function send(r,row){
   const state=row.state,verified=state==='VERIFIED',failed=state==='FAILED';
   return r.status(verified?200:failed?409:202).json({data:{operationId:row._id,state,reasonCode:row.reasonCode??null,
-   directRingingVerified:verified,ownerConfirmed:!!row.ownerConfirmed,evidenceMode:row.evidenceMode??null,retryAllowed:failed,
+   directRingingVerified:verified,verifiedAt:verified?row.verifiedAt??null:null,ownerConfirmed:!!row.ownerConfirmed,evidenceMode:row.evidenceMode??null,retryAllowed:failed,
    nextAction:verified?{type:'VIEW_EXIT_RECEIPT',method:'GET',path:'/api/billing/exit-receipt'}:failed?
     {type:'RETRY_LINE_CHECK',method:'POST',path}:row.reasonCode==='CONFIRM_ORIGINAL_SIM'?
     {type:'CONFIRM_ORIGINAL_SIM',method:'POST',path:path+'/confirm'}:{type:'CHECK_LINE_STATUS',method:'GET',path}}});

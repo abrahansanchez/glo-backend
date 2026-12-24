@@ -152,7 +152,10 @@ export async function mountForwardingInventory(app,{express,Barber,Assignment,co
  });
  async function ring(q,row,xml,operation=null){
   const excluded=await isPersonalCaller(db,row._id,q.body.From);
-  await rings.updateOne({_id:q.body.CallSid,ownerId:row._id,operation},{$setOnInsert:{attempt:randomUUID(),excluded}},{upsert:true});
+  const forwardedLine=!operation&&q.body.Direction==='inbound'&&q.body.From!==caller&&
+   q.body.ForwardedFrom===row.selected.publicNumber&&q.body.To===row.destination
+   ?{publicNumber:row.selected.publicNumber,destination:row.destination,providerSid:row.providerSid}:null;
+  await rings.updateOne({_id:q.body.CallSid,ownerId:row._id,operation},{$setOnInsert:{attempt:randomUUID(),excluded,forwardedLine}},{upsert:true});
   xml.dial({timeout:12,answerOnBridge:true,action:origin+base+'/result',method:'POST'}).client(row._id);
  }
  voice('/incoming',async(q,row,xml)=>{

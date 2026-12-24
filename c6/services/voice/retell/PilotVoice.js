@@ -154,7 +154,8 @@ export async function mountPilotVoice(app,{config,connection,models,commercial,p
    return reply(res,200,lang);
   }
  };
- const mayAnswer=async()=>await readRoute()&&(await commercial.service.answering.readBusiness(businessId)).answeringEnabled;
+ const mayAnswer=async parent=>await readRoute()&&(await commercial.service.answering.readBusiness(businessId,
+  forwarded&&parent?await dedicated.observedForwarding(businessId,parent):undefined)).answeringEnabled;
  ingress.post(forwarded?'/api/voice/line-check/customer-fallback':c6?'/api/voice/loan/incoming':pilotVoicePaths.incoming,body,async(req,res)=>{
   if(!signed(req,publicPaths.incoming,auth)||req.body?.AccountSid!==accountSid||req.body?.Direction!=='inbound'||
      req.body?.To!==did||(req.body?.Called&&req.body.Called!==did)||req.body?.ParentCallSid||
@@ -164,7 +165,7 @@ export async function mountPilotVoice(app,{config,connection,models,commercial,p
    lang=(await languages(businessId))?.preferredLanguage==='es'?'es':'en';
    const step=mobileRing?await readWalkthroughIngressStep():null;
    if(forwarded&&!await dedicated.permitsFallback(businessId,req.body))return reply(res,403);
-   if((mobileRing&&!step)||!await mayAnswer())return reply(res,200,lang);
+   if((mobileRing&&!step)||!await mayAnswer(req.body.CallSid))return reply(res,200,lang);
    if(process.env.GLO_JOURNEY_V1_ENABLED==='true'){
     const personal=await personalCallResponse(db,businessId,req.body.From);
     if(personal)return res.type('text/xml').send(personal);

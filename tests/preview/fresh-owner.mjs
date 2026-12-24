@@ -139,11 +139,11 @@ try{
   }else await req('/api/calendar/skip','POST',{});
   await req('/api/phone/personal-calls?deviceId='+deviceId,'PUT',{revision:0,decision:'SKIPPED',numbers:[]});
   if(!isolated)await assert.rejects(req('/api/voice/production/46/token?deviceId='+deviceId),/VOICE_BUILD_NOT_APPROVED/);
-  for(const build of isolated?[47,48,49]:[47,48,49,50]){
+  for(const build of isolated?[47,48,49]:[47,48,49,50,51]){
     await assert.rejects(req('/api/voice/production/'+build+'/token?deviceId='+deviceId),/VOICE_BUILD_NOT_APPROVED/);
   }
   let previousIdentity;
-  for(const build of isolated?[43,45,46,50]:[43,45]){
+  for(const build of isolated?[43,45,46,50,51]:[43,45]){
     const voice='/api/voice/production/'+build;
     const grant=await req(voice+'/token?deviceId='+deviceId);
     const claims=JSON.parse(Buffer.from(grant.token.split('.')[1],'base64url').toString());
@@ -204,6 +204,28 @@ try{
       console.log(label,'read operations:',reads);
     }
     await db.command({profile:0});
+  }
+  if(process.argv.includes('--restored-guidance')){
+    const activation=await db.collection('journeylineprobes').findOne({_id:started.operationId});
+    const verifiedAt=new Date();
+    await db.collection('journeylineprobes').insertOne({...activation,_id:'synthetic-restoration',direction:'restoration',ownerConfirmed:true,state:'VERIFIED',verifiedAt,createdAt:verifiedAt});
+    const restoration='/api/phone/verification/restoration';
+    const result=await req(restoration);
+    assert.equal(result.verifiedAt,verifiedAt.toISOString());
+    const guidance=await req(restoration+'/guidance');
+    assert.equal(guidance.action.command,'##21#');
+    assert.equal(guidance.action.enabled,true);
+    assert.equal(guidance.nextAction.method,'POST');
+    console.log('PASS prior verified restoration retains turn-off command and fresh line check');
+    const ordinary={AccountSid:keys.accountSid,Direction:'inbound',To:params.To,From:'+12025550154',CallSid:sid('CA','a')};
+    for(const [n,source,allowed] of [['a','+12025550155',false],['b',publicNumber,true]]){
+      const fields={...ordinary,CallSid:sid('CA',n),ForwardedFrom:source};
+      assert.match(await callback(path,fields),/<Client>/);
+      assert.match(await callback('/api/voice/line-check/result',{...fields,DialCallStatus:process.argv.includes('--ring-out')?'no-answer':'busy'}),/customer-fallback/);
+      const bridge=await callback('/api/voice/line-check/customer-fallback',fields);
+      if(allowed)assert.match(bridge,/<Sip\b/);else assert.doesNotMatch(bridge,/<Sip\b/);
+    }
+    console.log('PASS ordinary fallback after restoration requires exact signed forwarded source');
   }
   console.log('PASS fresh signup through signed simulated trial, number claim, device registration, forwarded call, AI answer and Dashboard');
 }finally{if(child.connected)child.send({type:'C6_DRAIN'});await exit;await h.close();}

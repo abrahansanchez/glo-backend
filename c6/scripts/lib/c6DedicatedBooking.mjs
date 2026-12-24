@@ -19,7 +19,10 @@ export async function mountDedicatedBooking(app,{Barber,Assignment,commercial,ke
  for(const model of Object.values(models)){await model.createCollection();await model.createIndexes();}
  await pilotVoiceIndexes(db,{apply:true});
  const owns=async(id,session)=>(await currentOwner(id,session))?._id===id;
- const dedicated={owns,async permitsFallback(id,params){
+ const dedicated={owns,async observedForwarding(id,parent){
+  const ring=await rings.findOne({_id:parent,ownerId:id,operation:null,customerFallback:true,excluded:false},{projection:{forwardedLine:1}});
+  return ring?.forwardedLine;
+ },async permitsFallback(id,params){
   return !!await rings.findOne({_id:params.CallSid,ownerId:id,operation:null,customerFallback:true,excluded:false})&&
    !await isPersonalCaller(db,id,params.From);
  }};
