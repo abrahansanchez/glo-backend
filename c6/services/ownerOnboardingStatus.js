@@ -45,8 +45,20 @@ export function ownedNumberDetails(b,assignment,phone){
 }
 export function createOwnerOnboardingHandlers({Barber,Subscription,Assignment,env={},now=()=>new Date(),admissionNow=now,billingReviewOwner,identitySetupOnly=false}){
  const run=(fn,{includeCommercialProjection=true,resume=false}={})=>async(req,res)=>{let receipt=null;try{const id=req.user?._id||req.user?.id;if(!id)return res.status(401).json({code:'UNAUTHORIZED'});const b=await Barber.findById(id).lean();if(!b)return res.status(404).json({code:'BARBER_NOT_FOUND'});if(resume)receipt=savedCompletion(b);const commercial=req.app?.locals?.commercialBilling?.service;
- const [payload,state]=await Promise.all([fn(b),includeCommercialProjection&&commercial?commercial.repository.account(String(b._id)):null]);
- if(includeCommercialProjection&&commercial&&payload.data){if(state){const c=await commercial.status(String(b._id));payload.data.commercial=c;
+ const accountId=String(b._id);
+ const commercialProjection=async()=>{
+  if(!includeCommercialProjection||!commercial)return {};
+  const state=await commercial.repository.account(accountId);
+  if(!state)return {};
+  const activeJourney=state.terms?.version===JOURNEY_OFFER_VERSION&&['TRIALING','ACTIVE'].includes(state.status)&&billingReviewOwner!==accountId;
+  const [c,calendarResult]=await Promise.all([
+   commercial.status(accountId),
+   activeJourney?journeyCalendarProgress(Barber.db.db,accountId,{deviceId:req.query?.deviceId}).then(value=>({value}),error=>({error})):null
+  ]);
+  return {state,c,calendarResult};
+ };
+ const [payload,{state,c,calendarResult}]=await Promise.all([fn(b),commercialProjection()]);
+ if(includeCommercialProjection&&commercial&&payload.data){if(state){payload.data.commercial=c;
    const keep=state.terms?.version===JOURNEY_OFFER_VERSION && ['PREACTIVATION','PAYMENT_METHOD_VERIFIED','PREACTIVATION_PAUSED'].includes(c.status)
     ?await savedForwardingChoice(Barber.db.db,b._id):null;
    if(keep&&!supportedForwarding(keep,commercial.now()))
@@ -57,7 +69,8 @@ export function createOwnerOnboardingHandlers({Barber,Subscription,Assignment,en
      payload.data.nextAction={type:'RESUME_NUMBER_CLAIM',method:'POST',path:'/api/number/resume'};
    else if(state.terms?.version===JOURNEY_OFFER_VERSION && ['TRIALING','ACTIVE'].includes(c.status))
    {
-     const calendar=await journeyCalendarProgress(Barber.db.db,String(b._id),{deviceId:req.query?.deviceId});
+     if(calendarResult?.error)throw calendarResult.error;
+     const calendar=calendarResult?.value??await journeyCalendarProgress(Barber.db.db,accountId,{deviceId:req.query?.deviceId});
      payload.data.nextAction=calendar.nextAction;
      if(calendar.skipAction&&req.app.locals.guidedLineRequired)payload.data.skipAction=calendar.skipAction;
      if(resume && !receipt && calendar.nextAction.type==='CHECK_DEVICE_REGISTRATION' &&

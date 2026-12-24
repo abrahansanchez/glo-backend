@@ -8,10 +8,26 @@ const editable=(source,keys)=>Object.fromEntries(keys.filter(k=>source?.[k]!==un
 export class WorkspaceService {
  constructor({staff,Subscription,Assignment,env={},now=()=>new Date(),entitlement}){Object.assign(this,{staff,Subscription,Assignment,env,now,entitlement});}
  async discover(accountId){
-  const account=await this.staff.BarberModel.findById(accountId).select('_id activeWorkspaceId name shopName productType staffOnlyAccount').lean();if(!account)throw fail('FORBIDDEN');
-  const memberships=await this.staff.MembershipModel.find({accountId,active:true}).sort({businessId:1}).limit(101).lean();if(memberships.length>100)throw fail('WORKSPACE_LIMIT');
+  const fields='_id name shopName productType stripeCustomerId stripeSubscriptionId';
+  const [account,memberships]=await Promise.all([
+   this.staff.BarberModel.findById(accountId).select(fields+' activeWorkspaceId staffOnlyAccount').lean(),
+   this.staff.MembershipModel.find({accountId,active:true}).sort({businessId:1}).limit(101).lean()
+  ]);
+  if(!account)throw fail('FORBIDDEN');
+  if(memberships.length>100)throw fail('WORKSPACE_LIMIT');
   const owned=account.staffOnlyAccount===true?[]:[{businessId:String(account._id),role:'owner',calendarIds:null}];const scopes=[...owned,...memberships.filter(m=>String(m.businessId)!==accountId).map(m=>({businessId:String(m.businessId),role:m.role,calendarIds:m.calendarIds.map(String),revision:m.revision}))];
-  const items=[];for(const scope of scopes){const b=await this.staff.BarberModel.findById(scope.businessId).select('_id name shopName productType stripeCustomerId stripeSubscriptionId').lean();if(!b)continue;if(scope.role!=='owner'&&!await this.staff.MembershipModel.findOne({businessId:scope.businessId,accountId,active:true,revision:scope.revision}).select('_id').lean())continue;const admission=await this.staff.canary.current(scope.businessId);const sub=await this.Subscription.findOne({barber:scope.businessId}).sort({createdAt:-1}).lean();const entitled=this.entitlement?await this.entitlement(b,sub):b.productType==='shop'?shopEntitlement(b,sub,this.env,this.now()):!!sub&&(['active','trialing'].includes(sub.status)||sub.status==='past_due'&&+new Date(sub.gracePeriodEndsAt)>+this.now());items.push({...scope,label:b.shopName||b.name||'Workspace',productType:b.productType||'individual',entitlement:entitled?'READY':'UNAVAILABLE',capabilities:admission?.capabilities||[],accessible:!!admission?.capabilities.includes('BOOKING')&&entitled&&(scope.role==='owner'||scope.calendarIds.length>0)});}
+  const items=[];
+  for(const scope of scopes){
+   const b=scope.role==='owner'?account:await this.staff.BarberModel.findById(scope.businessId).select(fields).lean();
+   if(!b)continue;
+   if(scope.role!=='owner'&&!await this.staff.MembershipModel.findOne({businessId:scope.businessId,accountId,active:true,revision:scope.revision}).select('_id').lean())continue;
+   const [admission,sub]=await Promise.all([
+    this.staff.canary.current(scope.businessId),
+    this.Subscription.findOne({barber:scope.businessId}).sort({createdAt:-1}).lean()
+   ]);
+   const entitled=this.entitlement?await this.entitlement(b,sub):b.productType==='shop'?shopEntitlement(b,sub,this.env,this.now()):!!sub&&(['active','trialing'].includes(sub.status)||sub.status==='past_due'&&+new Date(sub.gracePeriodEndsAt)>+this.now());
+   items.push({...scope,label:b.shopName||b.name||'Workspace',productType:b.productType||'individual',entitlement:entitled?'READY':'UNAVAILABLE',capabilities:admission?.capabilities||[],accessible:!!admission?.capabilities.includes('BOOKING')&&entitled&&(scope.role==='owner'||scope.calendarIds.length>0)});
+  }
   const selected=items.find(w=>w.businessId===String(account.activeWorkspaceId||'')&&w.accessible);return {workspaces:items,selectedBusinessId:selected?.businessId||null,requiresSelection:!selected&&items.some(w=>w.accessible)};
  }
  async select(accountId,businessId){const result=await this.discover(accountId);if(!result.workspaces.some(w=>w.businessId===businessId&&w.accessible))throw fail('FORBIDDEN');await this.staff.scope(accountId,businessId);await this.staff.BarberModel.updateOne({_id:accountId},{$set:{activeWorkspaceId:businessId}});return {selectedBusinessId:businessId};}
