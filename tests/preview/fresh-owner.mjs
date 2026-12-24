@@ -139,12 +139,18 @@ try{
   }else await req('/api/calendar/skip','POST',{});
   await req('/api/phone/personal-calls?deviceId='+deviceId,'PUT',{revision:0,decision:'SKIPPED',numbers:[]});
   if(!isolated)await assert.rejects(req('/api/voice/production/46/token?deviceId='+deviceId),/VOICE_BUILD_NOT_APPROVED/);
-  for(const build of isolated?[43,45,46]:[43,45]){
+  for(const build of isolated?[47,48,49]:[47,48,49,50]){
+    await assert.rejects(req('/api/voice/production/'+build+'/token?deviceId='+deviceId),/VOICE_BUILD_NOT_APPROVED/);
+  }
+  let previousIdentity;
+  for(const build of isolated?[43,45,46,50]:[43,45]){
     const voice='/api/voice/production/'+build;
     const grant=await req(voice+'/token?deviceId='+deviceId);
     const claims=JSON.parse(Buffer.from(grant.token.split('.')[1],'base64url').toString());
     assert.equal(claims.grants.voice.push_credential_sid,profile.voice.production.credentialSid);
     assert.equal(claims.grants.identity,grant.identity);
+    if(previousIdentity)assert.equal(grant.identity,previousIdentity);
+    previousIdentity=grant.identity;
     assert.equal(claims.grants.voice.incoming.allow,true);
     assert.equal((await req(voice+'/registration','POST',{deviceId,challenge:grant.registrationChallenge,outcome:'REGISTERED'})).state,'SDK_REGISTERED');
     assert.equal((await req(voice+'/registration?deviceId='+deviceId)).state,'SDK_REGISTERED');
@@ -180,6 +186,13 @@ try{
     // The harness owns this disposable database. Count actual DB reads on an authenticated reopen.
     const starts=new Date(Date.now()+3600000),ends=new Date(+starts+1800000);
     const owner=(await db.collection('barbers').findOne({email:auth.email}))._id;
+    const call={barberId:owner,callSid:sid('CA','9'),finalized:true,outcome:'CALL_ENDED',createdAt:new Date(),finalizedAt:new Date()};
+    const record=await db.collection('voicecallrecords').insertOne(call);
+    const calls=await req('/api/dashboard/transcripts');
+    const recent=await req('/api/dashboard/transcripts?page=1&limit=3');
+    assert.deepEqual(recent.transcripts,calls.transcripts.slice(0,3));
+    assert.ok(recent.transcripts.some(row=>row._id===String(record.insertedId)));
+    console.log('PASS same-owner recent call preview matches Calls including the saved voice record');
     const saved=await db.collection('appointments').insertOne({barberId:owner,startAt:starts,endAt:ends,status:'confirmed',service:'Fixture haircut'});
     const root='/api/booking/v1/businesses/'+life.businessId;
     const day='?calendarId=OWNER&from='+new Date().toISOString()+'&to='+new Date(+ends+3600000).toISOString();
